@@ -1567,13 +1567,103 @@ ESP32 มี SRAM 520 kB **แต่สแตก WiFi กินราว 50–80
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+python src\check_venv.py      # ⚠️ ต้องรันทุกครั้งหลังสร้าง venv ใหม่ ดูข้างล่าง
 ssh kantapat@pi-edge          # ผ่าน Tailscale เข้าได้จากทุกที่
 ```
+
+⚠️ **ห้ามสั่ง `python -m pip install --upgrade pip` ใน venv ใหม่บน Windows**
+pip เขียนทับไฟล์ตัวเองขณะรันแล้วพังด้วย `WinError 32` ทำให้ venv ใช้ไม่ได้
+ต้องสร้างใหม่ทั้งอัน
+
+### 🚨 `pip list` บอกว่าครบ ไม่ได้แปลว่าลงครบ — ต้องรัน `check_venv.py`
+
+**เจอจริง 2026-11-18 ตอนย้ายโฟลเดอร์โปรเจกต์** `pip install -r requirements.txt`
+ถูกขัดจังหวะกลางทาง ผลคือ PyYAML เหลือแต่ `pyyaml-6.0.3.dist-info`
+**โดยไม่มีโฟลเดอร์ `yaml/`**
+
+| สิ่งที่ถาม | สิ่งที่ตอบ |
+|---|---|
+| `pip list \| grep PyYAML` | `PyYAML 6.0.3` ← บอกว่าลงแล้ว |
+| `python -c "import yaml"` | `ModuleNotFoundError: No module named 'yaml'` |
+| `pip install -r requirements.txt` ซ้ำ | **ข้ามไปเลย ไม่เตือนอะไร** |
+
+> **pip เชื่อ metadata ไม่ได้เดินไปดูว่าไฟล์อยู่จริงไหม**
+> venv ที่ลงไม่จบจึง "ดูเหมือนครบ" ตลอดไป จนกว่าจะมีใคร `import` ตัวนั้นจริง
+> ซึ่งเป็นกับดักพันธุ์เดียวกับ **"ฟิลด์ที่ไม่มีใครอ่านก็เหมือนไม่มี"** ในหัวข้อ 7
+> — รอบนี้เป็น**แพ็กเกจที่ไม่มีใคร import ก็ยังดูเหมือนมี**
+
+**แก้ได้ด้วย `--force-reinstall` เท่านั้น** (`--no-cache-dir` กันหยิบของเสียจาก cache)
+
+```powershell
+python src\check_venv.py --fix     # พิมพ์คำสั่งแก้ให้ ไม่ได้รันเอง
+```
+
+`src/check_venv.py` ตรวจสองชั้นที่ pip ไม่ตรวจ คือ `importlib.util.find_spec()`
+ของทุกโมดูลระดับบนสุดที่แพ็กเกจประกาศไว้ (**เดินเส้นทางเดียวกับที่โค้ดเราใช้จริง
+ไม่ใช่เส้นทางที่ pip ใช้**) และตรวจว่าไฟล์ที่ `RECORD` ระบุมีอยู่บนดิสก์จริง
+**ไม่มีตารางแปลงชื่อเขียนไว้ในโค้ด** (PyYAML→yaml, scikit-learn→sklearn)
+เพราะอ่านจาก metadata ของแพ็กเกจเอง จึงไม่ต้องแก้สคริปต์เมื่อเพิ่ม requirement
+
+#### บทเรียนสองข้อจากการเขียนตัวตรวจนี้ — ทั้งคู่โผล่ตอนทดสอบสองทาง
+
+1. **รอบแรกเตือนผิด 3 ตัว** รายงานว่า `numpy` `pandas` `scipy` พังทั้งที่ปกติดี
+   เพราะทั้งสามแถมโฟลเดอร์ DLL ชื่อ `numpy.libs` `pandas.libs` `scipy.libs`
+   ไว้ที่ชั้นบนสุดของ `site-packages` ซึ่ง**มีจุดในชื่อจึงเป็นชื่อโมดูลไม่ได้เลย**
+   → กรองด้วย `str.isidentifier()`
+2. 🚩 **รอบที่สองตัวตรวจตายไปพร้อมกับสิ่งที่มันควรรายงาน** เพราะเขียน
+   `from src.paths import repo_root` ไว้ และ `src/paths.py` มี `import yaml`
+   ที่หัวไฟล์ พอแกล้งลบ `yaml/` ทิ้งก็ได้ `ModuleNotFoundError` แทนรายงาน
+
+> **ตัวตรวจ venv ต้องไม่พึ่ง venv ที่ยังไม่รู้ว่าดีหรือเสีย**
+> `check_venv.py` จึงมี `repo_root()` ของตัวเองที่ใช้แต่ stdlib
+> **ห้ามเปลี่ยนไปเรียก `src.paths` ไม่ว่าจะสะดวกแค่ไหน**
+
+ทดสอบสองทางแล้วตามกฎข้อ 6 คือรันกับของจริงได้ **exit 0 ครบ 10 แพ็กเกจ**
+และแกล้งย้าย `yaml/` ออกโดยคง`dist-info` ไว้ แล้ว**จับได้ตรงตัวพร้อมคำสั่งแก้**
+
+### 🚨 ย้ายโฟลเดอร์โปรเจกต์ — venv ย้ายตามไม่ได้ ต้องสร้างใหม่
+
+**ย้ายแล้วเมื่อ 2026-11-18** จาก `D:\ACER\Coop-Project` ไปอยู่ใต้
+`D:\ACER\COOP\Coop-Project` เพื่อวางคู่กับโปรเจกต์ใหม่
+
+| ส่วน | ย้ายแล้วเป็นไง |
+|---|---|
+| **โค้ดทั้งหมด** | ✅ ไม่พัง — `repo_root()` ไต่ขึ้นหา `config.yaml` จาก `__file__` ไม่พึ่ง path สัมบูรณ์ |
+| `config.yaml` · `data/` 32 GB | ✅ ไม่พัง — `data_root: data` เป็น relative |
+| Docker volume | ✅ ข้อมูลรอด — `docker-compose.yml` ตั้ง `name: edge-pdm` ชื่อ volume จึงไม่ขึ้นกับตำแหน่งโฟลเดอร์ |
+| **`venv/`** | 🔴 **พัง ต้องสร้างใหม่** |
+
+**venv บน Windows ย้ายตามโฟลเดอร์ไม่ได้โดยการออกแบบ** `pyvenv.cfg` ·
+`Scripts/activate` 2 บรรทัด · `activate.bat` 1 บรรทัด ฝัง path เก่าไว้
+และ **44 ไฟล์ `.exe`** (pip, jupyter ฯลฯ) ฝัง path ของ python ไว้**ในตัวไบนารี
+ซึ่งแก้ด้วยมือไม่ได้**
+
+⚠️ **ปิด VS Code และ terminal ทุกอันก่อนย้าย** Windows ล็อกโฟลเดอร์ที่มีโปรเซส
+ใช้เป็น working directory อยู่ ถ้าเปิดค้างจะย้ายได้ไม่ครบ **บางไฟล์ค้างที่เดิม
+โดยไม่มี error ชัดๆ**
+
+ย้ายภายในไดรฟ์เดียวกันใช้เวลาเป็นวินาที เพราะ Windows แค่เปลี่ยนรายการ
+ในสารบัญ ไม่ได้คัดลอก 32 GB
+
+```powershell
+Move-Item D:\ACER\Coop-Project D:\ACER\COOP\Coop-Project
+cd D:\ACER\COOP\Coop-Project
+python -m venv venv ; .\venv\Scripts\Activate.ps1 ; pip install -r requirements.txt
+python src\check_venv.py ; python src\check_docs.py
+```
+
+**ไฟล์ที่ไม่ขึ้น git ต้องตรวจว่าย้ายมาครบ 5 รายการ** คือ
+`models/baseline-normal.json` · `data/processed/feature_grid.csv` ·
+`feature_grid_win410ms.csv` · `data/interim/mafaulda_speed.csv` · `stack/.env`
+
+หมายเหตุ `experiments/` 2 ไฟล์มี path เก่าเขียนอยู่ **ไม่ต้องแก้**
+เพราะเป็นบันทึกลงวันที่ ซึ่งบันทึกว่าตอนนั้นโฟลเดอร์อยู่ที่ไหน — ซึ่งก็จริงตอนนั้น
 
 ### Pi
 
 ```bash
 source ~/venv/bin/activate
+python src/check_venv.py      # ครั้งแรกหลังตั้งเครื่อง และหลังลงของเพิ่มทุกครั้ง
 tmux new -s งาน               # ใช้ทุกครั้งที่รันอะไรนานกว่า 1 นาที
 tmux attach -t งาน            # กลับเข้าหลังเน็ตหลุด
 vcgencmd measure_temp

@@ -14,7 +14,18 @@
 ```powershell
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements.txt
+.\venv\Scripts\python.exe src\check_venv.py       # ต้องได้ exit 0 ก่อนไปต่อ
 ```
+
+> **🚨 อย่าข้ามบรรทัดที่สาม** `pip list` บอกว่าลงครบได้ทั้งที่ลงไม่ครบจริง
+> ถ้า `pip install` ถูกขัดจังหวะกลางทาง แพ็กเกจจะเหลือแต่โฟลเดอร์ `*.dist-info`
+> โดยไม่มีตัวโมดูล แล้ว **`pip install -r requirements.txt` ซ้ำก็จะข้ามมันไป**
+> เพราะ pip อ่าน metadata ไม่ได้เดินไปดูว่าไฟล์อยู่จริงไหม
+> `check_venv.py` ตรวจด้วยการ import จริงทุกตัว และพิมพ์คำสั่งแก้ให้ด้วย
+> `--fix` (ต้องใช้ `--force-reinstall` เท่านั้น) — เจอกับ PyYAML มาแล้วจริง
+
+⚠️ **ห้ามสั่ง `python -m pip install --upgrade pip`** pip เขียนทับไฟล์ตัวเอง
+ขณะรันแล้วพังด้วย `WinError 32` ทำให้ venv ใช้ไม่ได้ ต้องสร้างใหม่ทั้งอัน
 
 ถ้าอยาก activate venv แล้วพิมพ์ `python` สั้นๆ
 
@@ -35,6 +46,7 @@ venv อยู่นอกโปรเจกต์ตามที่ตกลง
 ```bash
 source ~/venv/bin/activate
 pip install -r requirements.txt
+python src/check_venv.py          # ต้องได้ exit 0 ก่อนไปต่อ
 ```
 
 > **`requirements.txt` ต้องเป็น ASCII ล้วน ห้ามใส่คอมเมนต์ภาษาไทย**
