@@ -1,6 +1,6 @@
 # รูปแบบไฟล์ log บน microSD ของ gateway (Sipeed M1W)
 
-ร่าง 2026-12-16 · `log_format_version = 1` · ⬜ **ยังไม่มีโค้ด · ยังไม่รู้ว่าบอร์ดที่ใส่ M1W มีช่อง microSD ไหม**
+ร่าง 2026-12-16 · `log_format_version = 1` · ⬜ **ยังไม่มีโค้ด** · ✅ บอร์ด Maix Dock มีช่อง TF (microSD) ด้านใต้ (รูป 2026-12-16)
 
 > 🔁 2026-12-16 เดิมชื่อ `ig502-log-format.md` · พี่เลี้ยงไม่ให้ใช้ IG502 จึงใช้ **Sipeed M1W (K210 + ESP8285 WiFi)**
 > เป็น gateway + ตัวประเมินแทน **รูปแบบไฟล์ไม่เปลี่ยน** เปลี่ยนแค่เครื่องที่เขียน
@@ -180,7 +180,7 @@ ts_ms,time_synced,mount_id,model_version,...,window_counter,counter_gap,...,stat
 
 ## 9. ⬜ ยังไม่ได้ทำ / ยังไม่รู้
 
-- [ ] บอร์ดที่ใส่ M1W มีช่อง microSD ไหม · path ใน MaixPy · filesystem
+- [x] ~~บอร์ดที่ใส่ M1W มีช่อง microSD ไหม~~ ✅ Maix Dock มี · [ ] path ใน MaixPy · filesystem
 - [ ] RTC ของ K210 มีแบตสำรองไหม
 - [ ] `mount_id` ตั้งที่ไหน ใครแก้ — ไฟล์ตั้งค่าบน M1W หรือ holding register ใหม่บน ESP32
 - [ ] สคริปต์อ่านไฟล์ฝั่งโน้ตบุ๊ก: รวมหลายไฟล์ · ตรวจ `log_format_version` · ข้ามบรรทัดสุดท้ายที่ขาด · จับคู่ log sheet

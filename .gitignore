@@ -62,3 +62,15 @@ desktop.ini
 *.doc
 *.pptx
 *.xlsx
+
+# PoC ThingsBoard: access token ของ device (ห้ามขึ้น git) · ไฟล์ .example ขึ้นได้
+/secrets/*
+!/secrets/*.example
+
+# เฟิร์มแวร์ ESP-IDF: ผล build · sdkconfig ที่ idf.py สร้าง (ใช้ sdkconfig.defaults แทน) · component ที่ดาวน์โหลด
+firmware/**/build/
+firmware/**/sdkconfig
+firmware/**/sdkconfig.old
+firmware/**/managed_components/
+# WiFi password + ThingsBoard access token (ห้ามขึ้น git) · secrets.h.example ขึ้นได้
+firmware/**/main/secrets.h
