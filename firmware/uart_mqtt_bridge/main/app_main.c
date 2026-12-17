@@ -1,0 +1,194 @@
+// ESP32 ตัวส่งต่อ (M2) — UART → MQTT → ThingsBoard
+//
+// บทบาท: "โมเด็ม" ของ M1W เท่านั้น ไม่ประเมินอะไร (ตัวประเมิน = Edge AI อยู่บน M1W)
+// เพราะ ESP8285 ในโมดูล M1W ใช้ WiFi ไม่ได้ (docs/poc-integration-plan.md หัวข้อ 4.2–4.3)
+//
+// โปรโตคอลบนสาย (UART2 · 115200 8N1 · ทุกบรรทัดจบด้วย '\n' · '\r' ถูกข้าม)
+//   M1W → ESP32
+//     {...}          JSON object หนึ่งก้อน = telemetry หนึ่งชุด
+//                    - ไม่มีคีย์ "ts"  → ส่งเป็น {"ts":<เวลาที่ ESP32 รับบรรทัดนี้>,"values":{...}}
+//                                       (ถ้ายังไม่ sync NTP ส่งตามเดิม ThingsBoard ประทับเวลาตอนรับแทน)
+//                    - มีคีย์ "ts"     → ส่งตามเดิม ผู้ส่งต้องใช้รูป {"ts":ms,"values":{...}} เอง
+//     TIME?          ขอเวลาจริง
+//     PING           ทดสอบสาย
+//   ESP32 → M1W
+//     OK <n>         ส่งเข้าคิว MQTT แล้ว · n = ลำดับบรรทัดที่รับได้ทั้งหมด
+//     ERR <เหตุผล>   json:<ชนิด> · long · partial · offline · ไม่มีอะไรขึ้น ThingsBoard
+//     TIME <ms>      เวลาจริง UTC (ตอบ TIME? และส่งเองทุก TIME_PUSH_PERIOD_S)
+//     PONG
+//     READY          บูตเสร็จ + ลองต่อเน็ตแล้ว (ต่อได้หรือไม่ ดู OK / ERR offline ของบรรทัดถัดไป)
+//
+// ⚠️ "OK" = เข้าคิว MQTT แล้ว ยังไม่ใช่ broker ตอบรับ · ดู acked เทียบ pub ในสถานะ (บทเรียน QoS 1 ใน CLAUDE.md)
+// ⚠️ ตอนไม่มีเน็ต บรรทัดถูกทิ้ง (ERR offline) ไม่ได้เก็บไว้ส่งทีหลัง · ⬜ ถ้าต้องการต้องทำคิวเอง
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include <inttypes.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "driver/uart.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "nvs_flash.h"
+#include "config.h"
+#include "line_check.h"
+#include "net.h"
+
+static const char *TAG = "bridge";
+
+// ตัวนับ — ส่งขึ้น ThingsBoard เป็นสถานะ และพิมพ์ใน log
+static uint32_t s_rx, s_pub, s_err, s_drop;
+
+static void reply(const char *fmt, ...)
+{
+    char buf[64];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof buf - 1, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if (n > (int)sizeof buf - 2) n = sizeof buf - 2;
+    buf[n++] = '\n';
+    uart_write_bytes(LINK_UART_NUM, buf, n);
+}
+
+static void push_time(void)
+{
+    int64_t t = net_time_ms();
+    if (t) reply("TIME %" PRId64, t);
+}
+
+static void handle_line(char *line, size_t len)
+{
+    line[len] = '\0';
+    if (strcmp(line, "PING") == 0) { reply("PONG"); return; }
+    if (strcmp(line, "TIME?") == 0) {
+        if (net_time_ms()) push_time(); else reply("ERR notime");
+        return;
+    }
+
+    s_rx++;
+    bool has_ts;
+    line_result_t r = line_check(line, len, &has_ts);
+    if (r != LINE_OK) {
+        s_err++;
+        reply("ERR json:%s", line_result_str(r));
+        ESP_LOGW(TAG, "rx #%" PRIu32 " rejected (%s): %.80s", s_rx, line_result_str(r), line);
+        return;
+    }
+
+    static char payload[LINK_LINE_MAX + 48];
+    int64_t ts = has_ts ? 0 : net_time_ms();
+    if (ts) snprintf(payload, sizeof payload, "{\"ts\":%" PRId64 ",\"values\":%s}", ts, line);
+    else    snprintf(payload, sizeof payload, "%s", line);
+
+    if (net_publish_telemetry(payload)) {
+        s_pub++;
+        reply("OK %" PRIu32, s_rx);
+        ESP_LOGI(TAG, "rx #%" PRIu32 " -> pub (sent %" PRIu32 " acked %" PRIu32 "): %.100s",
+                 s_rx, net_sent(), net_acked(), line);
+    } else {
+        s_drop++;
+        reply("ERR offline");
+        ESP_LOGW(TAG, "rx #%" PRIu32 " dropped, MQTT not connected", s_rx);
+    }
+}
+
+static void publish_status(int64_t now_us)
+{
+    char vals[200], payload[260];
+    snprintf(vals, sizeof vals,
+             "{\"bridge_rx\":%" PRIu32 ",\"bridge_pub\":%" PRIu32 ",\"bridge_acked\":%" PRIu32
+             ",\"bridge_err\":%" PRIu32 ",\"bridge_drop\":%" PRIu32 ",\"bridge_up_s\":%" PRId64
+             ",\"bridge_rssi\":%d}",
+             s_rx, s_pub, net_acked(), s_err, s_drop, now_us / 1000000, net_rssi());
+    int64_t ts = net_time_ms();
+    if (ts) snprintf(payload, sizeof payload, "{\"ts\":%" PRId64 ",\"values\":%s}", ts, vals);
+    else    snprintf(payload, sizeof payload, "%s", vals);
+    bool ok = net_publish_telemetry(payload);
+    ESP_LOGI(TAG, "status %s %s", ok ? "pub" : "(offline)", vals);
+}
+
+static void link_task(void *arg)
+{
+    static char line[LINK_LINE_MAX + 1];
+    uint8_t chunk[128];
+    size_t len = 0;
+    bool too_long = false;
+    int64_t last_byte = 0;
+    int64_t next_time = esp_timer_get_time() + 5LL * 1000000;
+    int64_t next_status = esp_timer_get_time() + (int64_t)STATUS_PERIOD_S * 1000000;
+
+    while (1) {
+        int n = uart_read_bytes(LINK_UART_NUM, chunk, sizeof chunk, pdMS_TO_TICKS(20));
+        int64_t now = esp_timer_get_time();
+
+        // ครึ่งบรรทัดที่ค้างนาน = อีกฝั่งรีเซ็ตกลางบรรทัด · ทิ้ง ไม่ให้ไปต่อกับบรรทัดถัดไปจนกลายเป็นขยะ
+        if (n <= 0 && (len > 0 || too_long) && now - last_byte > (int64_t)LINK_LINE_GAP_MS * 1000) {
+            s_err++;
+            reply("ERR partial");
+            ESP_LOGW(TAG, "partial line dropped (%u bytes, no newline)", (unsigned)len);
+            len = 0;
+            too_long = false;
+        }
+
+        for (int i = 0; i < n; i++) {
+            char c = (char)chunk[i];
+            last_byte = now;
+            if (c == '\r') continue;
+            if (c == '\n') {
+                if (too_long) {
+                    s_rx++; s_err++;
+                    reply("ERR long");
+                    ESP_LOGW(TAG, "line longer than %d bytes dropped", LINK_LINE_MAX);
+                } else if (len > 0) {
+                    handle_line(line, len);
+                }
+                len = 0;
+                too_long = false;
+                continue;
+            }
+            if (too_long) continue;
+            if (len >= LINK_LINE_MAX) { too_long = true; continue; }
+            line[len++] = c;
+        }
+
+        if (TIME_PUSH_PERIOD_S > 0 && now >= next_time) {
+            push_time();
+            next_time = now + (int64_t)TIME_PUSH_PERIOD_S * 1000000;
+        }
+        if (now >= next_status) {
+            publish_status(now);
+            next_status = now + (int64_t)STATUS_PERIOD_S * 1000000;
+        }
+    }
+}
+
+void app_main(void)
+{
+    esp_err_t r = nvs_flash_init();     // WiFi ต้องใช้ NVS
+    if (r == ESP_ERR_NVS_NO_FREE_PAGES || r == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        r = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(r);
+
+    uart_config_t uc = {
+        .baud_rate = LINK_BAUD,
+        .data_bits = UART_DATA_8_BITS,
+        .parity = UART_PARITY_DISABLE,
+        .stop_bits = UART_STOP_BITS_1,
+        .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
+        .source_clk = UART_SCLK_DEFAULT,
+    };
+    ESP_ERROR_CHECK(uart_driver_install(LINK_UART_NUM, 4096, 1024, 0, NULL, 0));
+    ESP_ERROR_CHECK(uart_param_config(LINK_UART_NUM, &uc));
+    ESP_ERROR_CHECK(uart_set_pin(LINK_UART_NUM, LINK_TX_PIN, LINK_RX_PIN, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
+    ESP_LOGI(TAG, "link UART%d %d baud  RX=GPIO%d  TX=GPIO%d", LINK_UART_NUM, LINK_BAUD, LINK_RX_PIN, LINK_TX_PIN);
+
+    // เริ่มฟังสายก่อนต่อเน็ต: ระหว่างรอ WiFi อีกฝั่งได้ "ERR offline" แทนความเงียบ
+    xTaskCreate(link_task, "link", 6144, NULL, 5, NULL);
+    net_start();
+    reply("READY");
+    push_time();
+}
