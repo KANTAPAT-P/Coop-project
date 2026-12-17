@@ -1,0 +1,111 @@
+# link.py — M1W (MaixPy) คุยกับ ESP32 ตัวส่งต่อ ผ่าน UART
+#
+# สาย:  M1W IO9 (TX) -> ESP32 GPIO16 · M1W IO10 (RX) <- ESP32 GPIO17 · GND ร่วม · 115200 8N1
+# โปรโตคอล (แหล่งเดียว): หัวไฟล์ firmware/uart_mqtt_bridge/main/app_main.c
+#   M1W ส่ง JSON หนึ่งก้อนต่อบรรทัด -> ESP32 ตอบ "OK <n>" หรือ "ERR <เหตุผล>"
+#   "PING" -> "PONG" · "TIME?" -> "TIME <ms>" · ESP32 ส่ง TIME เองทุก 60 s
+#
+# ทำไมเวลา (ts) มาจาก M1W ไม่ใช่ปล่อยให้ ESP32 ใส่:
+#   เวลาที่ถูกคือ "ตอนวัด" ไม่ใช่ "ตอนส่ง" — วันที่ M1W ประเมินหน้าต่างเสร็จแล้วค่อยส่ง
+#   สองเวลานี้ห่างกันได้ · M1W ไม่มี RTC จึงจำเวลาจาก TIME ของ ESP32 แล้วนับต่อด้วย ticks_ms
+#
+# ใช้ได้ทั้งแบบวางผ่าน REPL (test_scripts/m1w/m1w_run.py) และแบบคัดลอกลง /flash
+# (ยังไม่ได้ลง /flash — บอร์ดเป็นของพี่ ต้องขอก่อน)
+
+import time
+import ujson
+from fpioa_manager import fm
+from machine import UART
+from Maix import GPIO
+from board import board_info
+
+TX_PIN = 9
+RX_PIN = 10
+BAUD = 115200
+
+
+def esp8285_off():
+    # ปิด WiFi ในโมดูล (ใช้ไม่ได้ เพราะเฟิร์มแวร์ AT ตั้งคริสตัลผิด) กันมันพ่นขยะ
+    fm.register(board_info.WIFI_EN, fm.fpioa.GPIOHS1, force=True)
+    GPIO(GPIO.GPIOHS1, GPIO.OUT).value(0)
+
+
+class Link:
+    def __init__(self, tx=TX_PIN, rx=RX_PIN, baud=BAUD):
+        # FPIOA ของ K210: ฟังก์ชัน UART1 ไปลงขาไหนก็ได้ (ห้าม IO4-8 ดูเหตุผลใน README)
+        fm.register(tx, fm.fpioa.UART1_TX, force=True)
+        fm.register(rx, fm.fpioa.UART1_RX, force=True)
+        self.u = UART(UART.UART1, baud, timeout=200, read_buf_len=4096)
+        self.buf = b''
+        self.time_ms = 0      # เวลาจริงล่าสุดที่ ESP32 บอก (ms UTC) · 0 = ยังไม่รู้
+        self.time_tick = 0    # ticks_ms ตอนได้เวลานั้นมา
+        self.n_sent = 0
+        self.n_ok = 0
+        self.n_err = 0
+        self.last = []        # คำตอบของบรรทัดล่าสุด ไว้ดูตอนไล่ปัญหา
+
+    def _poll(self):
+        # อ่านของที่เข้ามา ตัดเป็นบรรทัด · จับ TIME ไว้ทุกครั้งที่ผ่านมา ไม่ว่ากำลังรออะไรอยู่
+        x = self.u.read()
+        if x:
+            self.buf += x
+        out = []
+        while b'\n' in self.buf:
+            line, self.buf = self.buf.split(b'\n', 1)
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith(b'TIME '):
+                try:
+                    self.time_ms = int(line[5:])
+                    self.time_tick = time.ticks_ms()
+                except ValueError:
+                    pass
+            out.append(line)
+        return out
+
+    def wait(self, ms, want=None):
+        # รอคำตอบไม่เกิน ms · ถ้าให้ want (ทูเพิลของคำขึ้นต้น) จะหยุดทันทีที่เจอ
+        got = []
+        t0 = time.ticks_ms()
+        while time.ticks_diff(time.ticks_ms(), t0) < ms:
+            for ln in self._poll():
+                got.append(ln)
+                if want and any(ln.startswith(w) for w in want):
+                    return got
+            time.sleep_ms(10)
+        return got
+
+    def ping(self):
+        self._poll()
+        self.u.write('PING\n')
+        return b'PONG' in self.wait(500, (b'PONG',))
+
+    def sync_time(self):
+        self.u.write('TIME?\n')
+        self.wait(500, (b'TIME',))
+        return self.now_ms()
+
+    def now_ms(self):
+        # 0 = ยังไม่รู้เวลา (ESP32 ยังไม่ได้ NTP) -> ส่งโดยไม่มี ts ให้ ESP32 ใส่แทน
+        if not self.time_ms:
+            return 0
+        return self.time_ms + time.ticks_diff(time.ticks_ms(), self.time_tick)
+
+    def send(self, values, ts=None):
+        # ส่ง telemetry หนึ่งชุด (dict) · คืน True เมื่อ ESP32 ตอบ OK
+        # OK = เข้าคิว MQTT ของ ESP32 แล้ว ยังไม่ใช่ ThingsBoard ตอบรับ
+        if ts is None:
+            ts = self.now_ms()
+        if ts:
+            msg = ujson.dumps({'ts': ts, 'values': values})
+        else:
+            msg = ujson.dumps(values)
+        self.u.write(msg + '\n')
+        self.n_sent += 1
+        self.last = self.wait(1000, (b'OK', b'ERR'))
+        if any(ln.startswith(b'OK') for ln in self.last):
+            self.n_ok += 1
+            return True
+        self.n_err += 1   # ได้ ERR หรือเงียบ (สายหลุด / ESP32 ไม่ได้รัน bridge)
+        return False

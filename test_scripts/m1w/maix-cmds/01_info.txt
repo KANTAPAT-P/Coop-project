@@ -1,0 +1,4 @@
+# ข้อมูลบอร์ดและเวอร์ชัน — อ่านอย่างเดียว
+import os, Maix; print('uname', os.uname()); print('flash', os.listdir('/flash')); print('freq', Maix.freq.get())
+import gc; gc.collect(); print('mem_free', gc.mem_free())
+exec("try:\n import ulab; print('ulab ok')\nexcept ImportError:\n print('no ulab')\n")

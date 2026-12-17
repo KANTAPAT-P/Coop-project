@@ -27,9 +27,9 @@ host อ่านจาก --host หรือ TB_HOST (ค่าเริ่ม
     - ใส่ ts เอง (เวลาที่ "วัด") ไม่ปล่อยให้ ThingsBoard ประทับเวลาตอนรับ
 
 ใช้
-    python src/service/tb_send_fake.py --dry-run          # ดู payload ไม่ต่อเน็ต
-    python src/service/tb_send_fake.py                    # ส่ง 20 ข้อความ ทุก 3 s
-    python src/service/tb_send_fake.py --count 40 --anomaly-from 20
+    python test_scripts/thingsboard/tb_send_fake.py --dry-run          # ดู payload ไม่ต่อเน็ต
+    python test_scripts/thingsboard/tb_send_fake.py                    # ส่ง 20 ข้อความ ทุก 3 s
+    python test_scripts/thingsboard/tb_send_fake.py --count 40 --anomaly-from 20
 """
 
 from __future__ import annotations

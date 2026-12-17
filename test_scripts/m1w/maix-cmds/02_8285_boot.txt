@@ -1,0 +1,10 @@
+# ดูข้อความบูตของ ESP8285 ผ่าน UART2 ของ K210 แล้วลองคุย AT ที่ 115200
+# 🚨 ถอดเสียบสาย USB ก่อนรันชุดนี้เสมอ (อย่า Ctrl+D แล้วสลับ WIFI_EN — บอร์ดค้างทั้งตัว)
+# ผลที่เคยได้ (2026-12-17): ข้อความอ่านออกถึง rf[112] แล้วกลายเป็นขยะ · AT ได้ขยะกลับ
+from fpioa_manager import fm; from Maix import GPIO; from machine import UART; from board import board_info; import time
+fm.register(board_info.WIFI_EN, fm.fpioa.GPIOHS1, force=True); wen = GPIO(GPIO.GPIOHS1, GPIO.OUT); fm.register(board_info.WIFI_RX, fm.fpioa.UART2_TX, force=True); fm.register(board_info.WIFI_TX, fm.fpioa.UART2_RX, force=True); print('pins ok')
+u = UART(UART.UART2, 115200, timeout=500, read_buf_len=8192); wen.value(0); time.sleep_ms(300); u.read(); wen.value(1); time.sleep_ms(1500); x = u.read(); print('boot115200', None if x is None else len(x)); print(x[:400] if x else None)
+time.sleep(1); u.read(); u.write('AT\r\n'); time.sleep_ms(400); print('at115200_direct', u.read())
+u.write('AT+GMR\r\n'); time.sleep_ms(800); print('gmr115200_direct', u.read())
+# ปิด 8285 กลับ
+wen.value(0); print('8285 off')

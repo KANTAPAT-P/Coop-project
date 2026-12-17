@@ -1,0 +1,15 @@
+# สแกน WiFi ผ่าน ESP8285 — รันต่อจาก 02_8285_boot.txt ใน session เดียวกัน (ต้องมีตัวแปร u)
+# ใช้:  python -I maix_cmds.py COM5 maix-cmds/03_8285_scan.txt 12   ← สแกนกินเวลาหลายวินาที
+#
+# 8285 คุยที่ ~172,800 แทน 115200 (เพี้ยน 40/26 = 1.538 เท่า) จึงเริ่มที่ความเร็วนั้น
+# แล้วสั่ง AT+UART_CUR ให้มันลดเป็น 74880 ซึ่ง × 1.538 ≈ 115200 → K210 อ่านที่ 115200 ได้
+# _CUR = ค่าชั่วคราว ไม่ลงแฟลชของ 8285 · ถอดไฟแล้วกลับเป็นค่าเดิม
+# ผลที่เคยได้ (2026-12-17 · ทั้งมีและไม่มีเสา): n_ap 0 ทุกรอบ
+u.deinit(); u = UART(UART.UART2, 172800, timeout=500, read_buf_len=8192); u.read(); u.write('AT\r\n'); time.sleep_ms(300); print('at172800', u.read())
+u.write('AT+UART_CUR=74880,8,1,0,0\r\n'); time.sleep_ms(300); print('uartcur', u.read())
+u.deinit(); u = UART(UART.UART2, 115200, timeout=1000, read_buf_len=8192); u.read(); u.write('AT\r\n'); time.sleep_ms(300); print('at115200', u.read())
+u.write('AT+CWMODE_CUR=1\r\n'); time.sleep_ms(300); print('cwmode', u.read())
+exec("def cwlap2(target, wait_s=10):\n u.read()\n u.write('AT+CWLAP\\r\\n')\n buf = b''\n t0 = time.ticks_ms()\n while time.ticks_diff(time.ticks_ms(), t0) < wait_s*1000:\n  x = u.read()\n  if x: buf += x\n  if buf.endswith(b'OK\\r\\n') or buf.endswith(b'ERROR\\r\\n'): break\n  time.sleep_ms(50)\n lines = [l for l in buf.split(b'\\r\\n') if l.startswith(b'+CWLAP:')]\n hit = [l for l in lines if target in l]\n print('bytes', len(buf), 'n_ap', len(lines), 'target_found', len(hit))\n for l in hit: print(l)\n")
+cwlap2(b'Final_Spark')
+cwlap2(b'Final_Spark')
+wen.value(0); print('8285 off')

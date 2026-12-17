@@ -1,0 +1,115 @@
+# test_scripts — สคริปต์ทดสอบฮาร์ดแวร์บนโต๊ะ
+
+รวมสคริปต์ที่ใช้ทดสอบทีละข้อต่อของ PoC (โน้ตบุ๊ก · บอร์ดเขียว · M1W · ESP32 bridge · ThingsBoard)
+เก็บไว้ให้รันซ้ำได้ และให้เห็นว่าแต่ละขั้นทดสอบอะไรไปแล้ว ผลและข้อสรุปอยู่ใน
+[docs/poc-integration-plan.md](../docs/poc-integration-plan.md) หัวข้อ 4
+
+**ต่างจากโค้ดใน `src/` และ `firmware/`** ตรงที่สคริปต์พวกนี้ไม่ได้เป็นส่วนหนึ่งของระบบ
+แค่ใช้ตรวจว่าแต่ละชิ้นทำงาน และ**ต้องมีคนต่อสาย + ดูผลเอง** จึงไม่ใช้ชื่อ `tests/`
+ซึ่งคนทั่วไปจะเข้าใจว่าเป็น unit test ที่รัน `pytest` แล้วตัดสินผ่าน/ไม่ผ่านเองได้
+
+```
+test_scripts/
+├── thingsboard/     โน้ตบุ๊ก → ThingsBoard ตรงๆ (ขั้น 0)
+├── esp32_bridge/    ESP32 ตัวส่งต่อ UART → MQTT (E1)
+└── m1w/             Maix Dock / M1W · ESP8285 · ลิงก์ M1W → ESP32 (M0 · E2 · E3 · M2)
+```
+
+โค้ดที่รันบนบอร์ดจริงอยู่ใน `firmware/` (เช่น [firmware/m1w/link.py](../firmware/m1w/link.py))
+ส่วนที่นี่คือตัวทดสอบมัน
+
+## เตรียมเครื่อง — สองโฟลเดอร์ใช้ Python คนละตัว
+
+| โฟลเดอร์ | Python ที่ใช้ | เพราะ |
+|---|---|---|
+| `thingsboard/` | venv ของโปรเจกต์ (`venv/`) | ต้องการ `paho-mqtt` ซึ่งอยู่ใน `requirements.txt` |
+| `esp32_bridge/` · `m1w/` | Python ของ ESP-IDF | มี `pyserial` อยู่แล้ว (venv ของโปรเจกต์ไม่มี) |
+
+```powershell
+$py = "D:/esp/.espressif/v6.1/tools/python/v6.1/venv/Scripts/python.exe"
+cd test_scripts/m1w
+& $py -I maix_probe.py COM5
+```
+
+`-I` = โหมดแยกตัว: Python ไม่ไปหยิบไฟล์ `.py` แปลกๆ จากโฟลเดอร์ปัจจุบันมา import
+· ถ้าส่งผลต่อเข้า pipe/ไฟล์แล้วภาษาไทยเพี้ยน ให้ตั้ง `$env:PYTHONIOENCODING = "utf-8"` ก่อน
+
+### พอร์ตบนโน้ตบุ๊กเครื่องนี้ (เปลี่ยนได้ตามช่อง USB ที่เสียบ)
+
+| พอร์ต | ชิป | VID:PID | อุปกรณ์ |
+|---|---|---|---|
+| COM5 | CH340 | 1A86:7523 | **Maix Dock หรือ ESP32 DevKit** — ทั้งคู่ใช้ CH340 จึงได้ COM5 เหมือนกัน |
+| COM6 | CP210x | 10C4:EA60 | สาย USB-TTL (HW-309) |
+
+ดูพอร์ตที่มีอยู่: `& $py -m serial.tools.list_ports -v`
+🚨 **ก่อนรันทุกครั้ง ให้แน่ใจว่า COM5 เป็นบอร์ดที่ตั้งใจ** ใช้ `m1w/maix_probe.py` (ต้องเห็น `>>>`)
+หรือ `esp32_bridge/esp32_log.py` (ต้องเห็น log ของ ESP-IDF)
+
+## สคริปต์ — เรียงตามลำดับที่ใช้จริง
+
+| ไฟล์ | ขั้น | ทำอะไร | ต่อสาย | เขียนอะไรลงบอร์ดไหม |
+|---|---|---|---|---|
+| [thingsboard/tb_send_fake.py](thingsboard/tb_send_fake.py) | 0 | โน้ตบุ๊กส่งค่าปลอมเข้า ThingsBoard ตรงๆ · ตรวจ device · token · dashboard ก่อนมีฮาร์ดแวร์ | ไม่ต้อง | ❌ (ค่าขึ้น ThingsBoard) |
+| [m1w/maix_probe.py](m1w/maix_probe.py) | M0 | ขั้นแรกเสมอ: หา REPL · เวอร์ชัน MaixPy · ไฟล์ใน `/flash` | USB อย่างเดียว | ❌ |
+| [m1w/maix_cmds.py](m1w/maix_cmds.py) + [m1w/maix-cmds/](m1w/maix-cmds/) | M0 · M1 | ส่งคำสั่งจากไฟล์ทีละบรรทัดเข้า REPL | USB อย่างเดียว | ❌ (ดูหมายเหตุไฟล์ 03) |
+| [m1w/listen_io6.py](m1w/listen_io6.py) | M1 | แอบฟัง TX ของ 8285 ด้วย CP210x · หาว่าขาไหนคือ IO6 | CP210x RXD → ขาที่สงสัย · GND | ❌ |
+| [m1w/listen_boot.py](m1w/listen_boot.py) | M1 | ฟังข้อความบูตของชิป ESP ระหว่างถอดเสียบไฟเอง · บอก boot mode | CP210x RXD → TX ของชิป · GND | ❌ |
+| [esp32_bridge/esp32_log.py](esp32_bridge/esp32_log.py) | — | รีเซ็ต ESP32 แล้วอ่าน log บูต กรองบรรทัดเน็ต/MQTT | USB ของ ESP32 | ❌ |
+| [esp32_bridge/send_lines.py](esp32_bridge/send_lines.py) | E1 | โน้ตบุ๊กแกล้งเป็น M1W ส่ง JSON เข้า ESP32 bridge · `--bad` ส่งบรรทัดเสียปน | CP210x TXD → GPIO16 · RXD ← GPIO17 · GND | ❌ (ค่าขึ้น ThingsBoard) |
+| [m1w/e2_m1w_uart.py](m1w/e2_m1w_uart.py) | E2 | M1W ส่ง/รับ UART1 บน IO9/IO10 · โน้ตบุ๊กเป็นอีกฝั่ง | CP210x RXD → IO9 · GND (แล้วค่อยเพิ่ม TXD → IO10) | ❌ |
+| [m1w/e3_m1w_bridge.py](m1w/e3_m1w_bridge.py) | E3 | โค้ดบน M1W (ฝังเป็นสตริงในสคริปต์) ส่ง JSON เข้า ESP32 → ThingsBoard · ตัวที่ใช้ตอน E3 ผ่าน | M1W IO9 → ESP32 GPIO16 · IO10 ← GPIO17 · GND | ❌ (ค่าขึ้น ThingsBoard) |
+| [m1w/m1w_run.py](m1w/m1w_run.py) + [m1w/send_fake.py](m1w/send_fake.py) | M2 | วาง [firmware/m1w/link.py](../firmware/m1w/link.py) + `send_fake.py` เข้า REPL (paste mode) แล้วเรียก `run()` · จะแทน `e3_m1w_bridge.py` เมื่อรันผ่านบนบอร์ดแล้ว ⬜ | เหมือน E3 | ❌ ไม่ลง /flash · หายเมื่อรีเซ็ต |
+
+ตัวอย่างคำสั่ง (รันจากโฟลเดอร์ของสคริปต์นั้น)
+
+```powershell
+# ขั้น 0 — ใช้ venv ของโปรเจกต์ · ดู payload ก่อนโดยไม่ต่อเน็ต
+venv\Scripts\python.exe test_scripts\thingsboard\tb_send_fake.py --dry-run
+
+# E1 — ESP32 bridge
+cd test_scripts/esp32_bridge;  & $py -I send_lines.py COM6 --count 5 --period 3 --bad
+
+# E2 — M1W UART1
+cd test_scripts/m1w;  & $py -I e2_m1w_uart.py COM5 COM6 --rx
+
+# M2 — M1W ส่งผ่าน ESP32 ด้วย link.py
+cd test_scripts/m1w;  & $py -I m1w_run.py COM5 ../../firmware/m1w/link.py send_fake.py --call "run(5, 201)" --until M2_SUMMARY
+```
+
+### ไฟล์คำสั่งใน `m1w/maix-cmds/`
+
+| ไฟล์ | ทดสอบอะไร | ผลที่เคยได้ (2026-12-17) |
+|---|---|---|
+| `01_info.txt` | เวอร์ชัน · ความถี่ CPU · หน่วยความจำ · มี `ulab` ไหม | MaixPy v0.5.0-98 · มี ulab |
+| `02_8285_boot.txt` | ข้อความบูตของ ESP8285 + ลอง AT ที่ 115200 | อ่านออกถึง `rf[112]` แล้วเป็นขยะ · AT ได้ขยะ |
+| `03_8285_scan.txt` | หลบ baud เพี้ยนด้วย `AT+UART_CUR` แล้วสแกน WiFi | **0 เครือข่ายทุกรอบ** ทั้งมีและไม่มีเสา |
+| `04_flash_hash.txt` | hash ไฟล์ใน `/flash` ตรวจว่ามีคนแก้ไหม | ตรงกับที่จดไว้ · ไม่มีโค้ด WiFi |
+
+`02` และ `03` ต้องรันต่อกันใน session เดียว (`03` ใช้ตัวแปร `u` จาก `02`):
+`maix_cmds.py` เปิดพอร์ตใหม่ทุกครั้งแต่ไม่รีเซ็ตบอร์ด ตัวแปรใน REPL จึงยังอยู่
+
+## กับดักที่เจอจริงระหว่างทดสอบ
+
+1. **DTR/RTS ต้องต่ำก่อน `open()`** — บน Maix Dock สองขานี้ต่อ RST/BOOT ของ K210 ·
+   บน ESP32 DevKit ต่อ EN/GPIO0 · pyserial ยกขึ้นเองตามค่าเริ่มต้น → บอร์ดรีเซ็ตหรือเข้าโหมดแฟลช
+   ทุกสคริปต์จึงตั้ง `dtr = rts = False` ก่อนเปิดพอร์ต
+2. **TX ต่อ RX ไขว้กันเสมอ** — "TX ของฝั่งหนึ่ง = RX ของอีกฝั่ง" · GND ต้องต่อถึงกันด้วย
+   ไม่งั้นสองฝั่งไม่มีระดับอ้างอิงร่วม อ่านได้บ้างไม่ได้บ้าง
+3. **ฟังอย่างเดียว = ต่อแค่ RXD + GND** — ไม่ส่งอะไรเข้าบอร์ด ต่อผิดขาก็ไม่เสียหาย
+   ต่อ TXD เข้าบอร์ดเฉพาะขาที่ตั้งเป็นขารับแล้วเท่านั้น
+4. **ห้ามต่อ 3V3/5V ของ CP210x** — บอร์ดมีไฟจาก USB ของตัวเอง สองแหล่งไฟชนกันได้
+5. **REPL รับทีละบรรทัด** — โค้ดหลายบรรทัดต้องห่อด้วย `exec("...\n...")` หรือใช้ paste mode (`m1w_run.py`)
+6. **MaixPy: `open()` ได้ ENOENT ทั้งที่ไฟล์มีอยู่** = file handle รั่ว → ใช้ `with open()`
+7. **ก่อนทดสอบ WiFi ของ 8285 ให้ถอดเสียบสาย USB** — Ctrl+D แล้วสลับ WIFI_EN ทำให้บอร์ดค้างทั้งตัว
+8. **สาย USB-C** — สายชาร์จอย่างเดียวทำให้บอร์ดติดไฟแต่ Windows ไม่เห็นอะไร ·
+   สายที่ไฟไม่พอทำให้ได้ error 43 (VID_0000) · เช็คกับมือถือก่อน: ต้องขึ้นถามเรื่องโอนไฟล์
+9. **"OK" จาก ESP32 ยังไม่ใช่ "ขึ้น ThingsBoard แล้ว"** — แค่เข้าคิว MQTT · ต้องไปดู Latest telemetry ทุกครั้ง
+
+## ข้อห้าม
+
+- ❌ ห้ามเขียนเฟิร์มแวร์ลง ESP8285 (ยกเลิกแผนแล้ว 2026-12-17)
+- ❌ ห้ามเขียน/ลบไฟล์ใน `/flash` ของ Maix โดยไม่ขอเจ้าของบอร์ด · โดยเฉพาะ `freq.conf`
+- ❌ ห้ามต่อสาย ESP32 เข้า IO6/IO7 ของ M1W (เป็นของ 8285)
+- ⚠️ `03_8285_scan.txt` ส่ง `AT+UART_CUR` ซึ่งเป็นค่าชั่วคราว ไม่ลงแฟลชของ 8285 · ถอดไฟแล้วหาย
+- 🚨 **โควตา ThingsBoard Free 1M data points/เดือน** — อย่าตั้ง `--count` สูงแล้วปล่อยทิ้ง
+- 🚨 token / รหัส WiFi อยู่ใน `secrets/thingsboard.env` และ `firmware/*/main/secrets.h` (ไม่ขึ้น git) · ห้ามคัดลอกมาไว้ในโฟลเดอร์นี้

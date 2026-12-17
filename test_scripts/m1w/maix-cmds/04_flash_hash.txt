@@ -1,0 +1,9 @@
+# ตรวจว่าไฟล์ใน /flash ถูกแก้ไหม — เทียบ hash กับที่จดไว้ใน docs/poc-integration-plan.md หัวข้อ 4.1
+# อ่านอย่างเดียว
+#
+# 🚨 กับดัก MaixPy: open(p).read() โดยไม่ปิดไฟล์ แค่ 2 ไฟล์ handle ก็เต็ม
+#    ไฟล์ถัดไปได้ ENOENT ทั้งที่ os.stat เห็นไฟล์ → ใช้ with open() เสมอ (ฟังก์ชัน rd ข้างล่าง)
+import os, gc, uhashlib, ubinascii; gc.collect(); print('ok')
+exec("def rd(p):\n with open(p,'rb') as fh:\n  return fh.read()\n")
+exec("for f in os.listdir('/flash'):\n try:\n  b=rd('/flash/'+f); print(f, len(b), ubinascii.hexlify(uhashlib.sha256(b).digest())[:16])\n except Exception as e:\n  print(f, repr(e))\n")
+exec("for f in ['boot.py','main.py']:\n t=rd('/flash/'+f).lower()\n print(f, [k for k in [b'network',b'esp8285',b'wifi',b'uart',b'socket',b'mqtt'] if k in t])\n")

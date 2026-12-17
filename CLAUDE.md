@@ -384,6 +384,8 @@ edge-pdm/
 ├── stack/                   ← Docker Compose + config ของ Mosquitto/InfluxDB/Grafana
 ├── experiments/             ← บันทึกผลการทดลองแต่ละครั้ง
 ├── reports/                 ← กราฟและตารางสำหรับรายงาน
+├── firmware/                ← โค้ดที่รันบนบอร์ด (ESP-IDF ของ ESP32 · MaixPy ของ M1W)
+├── test_scripts/            ← สคริปต์ทดสอบฮาร์ดแวร์บนโต๊ะ ต้องมีคนต่อสาย+ดูผล (ไม่ใช่ unit test) · ดู README ข้างใน
 └── docs/                    ← เอกสารโปรเจกต์
 ```
 
@@ -2023,7 +2025,7 @@ M1W = โมดูล **Kendryte K210** (RISC-V 64 บิต 2 คอร์ · �
     → error 43 + VID_0000 = อ่าน descriptor ไม่ได้ **ไม่ใช่ไม่มีไดรเวอร์** (ไม่มีไดรเวอร์ = error 28 พร้อม VID จริง) · **เช็คสายกับมือถือก่อน: ต้องขึ้นถามเรื่องโอนไฟล์**
   · ✅ **M0 เสร็จ 2026-12-17** MaixPy v0.5.0-98 (2020-07-01) · มี `ulab` · ไม่มี `umqtt` / TLS / `machine.WDT` · รายละเอียดใน `docs/poc-integration-plan.md` หัวข้อ 4.1
   · 🔁 **2026-12-17 เปลี่ยนแผน (พี่เลี้ยงตัดสิน): เลิกใช้ ESP8285 ในโมดูล · ไม่เขียนเฟิร์มแวร์ · ใช้ ESP32 ตัวแยกทำ WiFi แทน** ⬜ ยังไม่ได้ของ/รุ่น
-    ✅ ได้ ESP32 DevKit 30 ขา (USB-C) มาแล้ว · ✅ เฟิร์มแวร์ `firmware/uart_mqtt_bridge/` · ✅ **E1 ผ่าน 2026-12-17** (โน้ตบุ๊ก → CP210x → ESP32 → ThingsBoard · ปกติ 5/5 ขึ้นครบ · บรรทัดเสีย 4/4 ถูกปฏิเสธ ไม่หลุดขึ้น) · ⬜ E2 M1W → CP210x · ⬜ E3 M1W → ESP32 · ลิงก์ M1W IO9→GPIO16 · IO10←GPIO17 · 115200
+    ✅ ได้ ESP32 DevKit 30 ขา (USB-C) มาแล้ว · ✅ เฟิร์มแวร์ `firmware/uart_mqtt_bridge/` · ✅ **E1 ผ่าน 2026-12-17** (โน้ตบุ๊ก → CP210x → ESP32 → ThingsBoard · ปกติ 5/5 ขึ้นครบ · บรรทัดเสีย 4/4 ถูกปฏิเสธ ไม่หลุดขึ้น) · ✅ **E2 ผ่าน 2026-12-17 ทั้งสองทิศ** (M1W IO9 → CP210x ครบ 5/5 · CP210x → IO10 M1W รับครบ) · ✅ **E3 = M2 ผ่าน 2026-12-17** (M1W → ESP32 OK 5/5 · ThingsBoard ขึ้น `m1w_seq` 105) · โค้ด MaixPy → `firmware/m1w/` (ยังไม่ลง /flash · วางผ่าน REPL) · 📂 สคริปต์ทดสอบ UART ทั้งหมด + วิธีต่อสาย → `test_scripts/README.md` · ลิงก์ M1W IO9→GPIO16 · IO10←GPIO17 · 115200
     เสนอ: M1W → UART (ขาอื่น ไม่ใช่ IO6/7) → ESP32 รันเฟิร์มแวร์ของเราเอง (ยกโค้ด MQTT จาก `firmware/poc_mpu6050/`) → ThingsBoard · ได้ TLS ที่ MaixPy ไม่มี · UART ของ K210 ยังพอ 3 ช่อง · ตัวประเมินยังอยู่บน M1W · รายละเอียด `docs/poc-integration-plan.md` หัวข้อ 4.3
     · ประวัติการไล่ปัญหา 8285 (ยังจริง ใช้ได้ถ้าวันหนึ่งกลับมาใช้ WiFi ในตัว):
   · 🚩 **M1 ติด (2026-12-17): ESP8285 คุยที่ ~177k แทน 115200 และสแกนเจอ 0 เครือข่าย แม้มือถือวางติดบอร์ด**
@@ -2055,9 +2057,9 @@ M1W = โมดูล **Kendryte K210** (RISC-V 64 บิต 2 คอร์ · �
 **แบ่ง PoC เป็นขั้น เพิ่มทีละข้อต่อ** (ข้อเสนอ 2026-12-16) — ถ้าเพิ่มสามอย่างพร้อมกันแล้ว dashboard ว่าง จะแยกไม่ออกว่าพังตรงไหน
 | ขั้น | เส้นทาง | พิสูจน์อะไร |
 |---|---|---|
-| 0 | โน้ตบุ๊ก → MQTT → ThingsBoard (ค่าปลอม) · ✅ สคริปต์ `src/service/tb_send_fake.py` (ทดสอบกับ Mosquitto ในเครื่องแล้ว 3/3) · ✅ **ส่งเข้า ThingsBoard Cloud ได้จริง 2026-12-16 (device ขึ้น Active)** · token อยู่ใน `secrets/thingsboard.env` (gitignore) | device · token · dashboard |
+| 0 | โน้ตบุ๊ก → MQTT → ThingsBoard (ค่าปลอม) · ✅ สคริปต์ `test_scripts/thingsboard/tb_send_fake.py` (ทดสอบกับ Mosquitto ในเครื่องแล้ว 3/3) · ✅ **ส่งเข้า ThingsBoard Cloud ได้จริง 2026-12-16 (device ขึ้น Active)** · token อยู่ใน `secrets/thingsboard.env` (gitignore) | device · token · dashboard |
 | 1 | บอร์ดเขียว ESP32 → WiFi → ThingsBoard | อ่าน MPU6050 + ส่งจริง = **สิ่งที่พี่เลี้ยงขอ** · ✅ เฟิร์มแวร์ ESP-IDF `firmware/poc_mpu6050/` **build ผ่าน 2026-12-16 (v6.1 · esp32 · ไม่มี warning)** · ✅ **ขึ้น ThingsBoard Cloud แล้ว 2026-12-16** (ขา I2C SDA 21 · SCL 22 · 0x68 · hotspot มือถือ) ผลด้านล่าง |
-| 2 | ESP32 → **UART สาย 3 เส้น** (TX · RX · GND) → M1W → WiFi → ThingsBoard | M1W รับ-ส่งต่อได้ · ⬜ ระดับแรงดัน IO ของ Maix Dock |
+| 2 | ESP32 → **UART สาย 3 เส้น** (TX · RX · GND) → M1W → ~~WiFi~~ UART → ESP32 bridge → ThingsBoard | M1W รับ-ส่งต่อได้ · ✅ ครึ่งหลัง (M1W → ThingsBoard = M2) ผ่าน 2026-12-17 · ⬜ ครึ่งแรก (บอร์ดเขียว → M1W = A2 + M3) |
 | 3 | ESP32 → **RS485 / Modbus** → M1W | ตรงกับ flow ของพี่เลี้ยง |
 ❌ ไม่ใช้ Bluetooth (M1W ไม่มี) · ขั้น 2 เป็นทางลัดชั่วคราว ของจริงคือขั้น 3
 📋 **แผนประกอบบอร์ดเขียว + M1W (สาย A / B / C · จุดบรรจบ · ลำดับ) → `docs/poc-integration-plan.md`** (ร่าง 2026-12-16) — แหล่งเดียวของสถานะ A1–A3 · M0–M5
