@@ -62,6 +62,7 @@ cd test_scripts/m1w
 | [m1w/e2_m1w_uart.py](m1w/e2_m1w_uart.py) | E2 | M1W ส่ง/รับ UART1 บน IO9/IO10 · โน้ตบุ๊กเป็นอีกฝั่ง | CP210x RXD → IO9 · GND (แล้วค่อยเพิ่ม TXD → IO10) | ❌ |
 | [m1w/e3_m1w_bridge.py](m1w/e3_m1w_bridge.py) | E3 | โค้ดบน M1W (ฝังเป็นสตริงในสคริปต์) ส่ง JSON เข้า ESP32 → ThingsBoard · ตัวที่ใช้ตอน E3 ผ่าน | M1W IO9 → ESP32 GPIO16 · IO10 ← GPIO17 · GND | ❌ (ค่าขึ้น ThingsBoard) |
 | [m1w/m1w_run.py](m1w/m1w_run.py) + [m1w/send_fake.py](m1w/send_fake.py) | M2 | วาง [firmware/m1w/link.py](../firmware/m1w/link.py) + `send_fake.py` เข้า REPL (paste mode) แล้วเรียก `run()` · จะแทน `e3_m1w_bridge.py` เมื่อรันผ่านบนบอร์ดแล้ว ⬜ | เหมือน E3 | ❌ ไม่ลง /flash · หายเมื่อรีเซ็ต |
+| [m1w/m1w_files.py](m1w/m1w_files.py) | ลง /flash | จัดการไฟล์ใน `/flash` ของ K210: `ls` · `crc` · `get` (สำรองลงโน้ตบุ๊ก) · `put` (เขียน `.tmp` → ตรวจ crc32 + ขนาด → rename) · `mv` | USB อย่างเดียว | ✅ **เขียน /flash** · กัน `freq.conf` ไว้ในโค้ด · `mv` ไม่ทับไฟล์ที่มีอยู่ |
 
 ตัวอย่างคำสั่ง (รันจากโฟลเดอร์ของสคริปต์นั้น)
 
@@ -83,6 +84,12 @@ cd test_scripts/m1w;  & $py -I m1w_run.py COM5 ../../firmware/m1w/link.py listen
 
 # W3 — M1W ส่งต่อข้อมูลบอร์ดเขียวขึ้น ThingsBoard (relay.py อยู่ใน firmware เพราะเป็นโค้ดใช้จริง)
 cd test_scripts/m1w;  & $py -I m1w_run.py COM5 ../../firmware/m1w/link.py ../../firmware/m1w/relay.py --call "run(100)" --until W3_SUMMARY --timeout 130
+
+# ลง /flash — M1W รัน relay เองตอนเปิดไฟ (ทำแล้ว 2026-12-21 · ดู firmware/m1w/README.md)
+#   bash ต้องมี MSYS_NO_PATHCONV=1 ไม่งั้น /flash/x กลายเป็น C:/Program Files/Git/flash/x (กับดัก 12)
+cd test_scripts/m1w;  & $py -I m1w_files.py COM5 ls
+cd test_scripts/m1w;  & $py -I m1w_files.py COM5 get /flash/boot.py ../../firmware/m1w/factory_backup/boot.py
+cd test_scripts/m1w;  & $py -I m1w_files.py COM5 put ../../firmware/m1w/relay.py /flash/relay.py
 
 # M2 — M1W ส่งผ่าน ESP32 ด้วย link.py
 cd test_scripts/m1w;  & $py -I m1w_run.py COM5 ../../firmware/m1w/link.py send_fake.py --call "run(5, 201)" --until M2_SUMMARY
@@ -120,10 +127,21 @@ cd test_scripts/m1w;  & $py -I m1w_run.py COM5 ../../firmware/m1w/link.py send_f
     → ต่อสตริงในโค้ด เช่น `print('PING'+'DONE')` แล้วใช้ `--until PINGDONE` · คำสั่ง `--call` ต้องเป็นบรรทัดเดียว (หลายบรรทัด = SyntaxError)
 11. **คอนโซล Windows ภาษาไทยเป็น cp874** พิมพ์ `·` ไม่ได้ → `print` ล้มทั้งสคริปต์ (แก้ใน `m1w_run.py` แล้วด้วย `errors="backslashreplace"`)
 
+12. **Git Bash แปลง path ที่ขึ้นต้นด้วย `/` ให้เงียบๆ** `/flash/boot.py` ที่ส่งเป็นอาร์กิวเมนต์กลายเป็น
+    `C:/Program Files/Git/flash/boot.py` ก่อนถึง Python → ใส่ `MSYS_NO_PATHCONV=1` หน้าคำสั่ง หรือรันจาก PowerShell ·
+    `m1w_files.py` ปฏิเสธ path ที่ไม่ขึ้นต้นด้วย `/flash/` หรือมี `:` ให้แล้ว
+13. 🚨 **`uhashlib.sha256` ของ MaixPy นี้ผิดเมื่อข้อมูลยาว ≥ 56 ไบต์** (ตรวจ 2026-12-21: ยาว 55 ตรงกับ Python · 56 / 63 / 64 / 65 / 128 ไม่ตรง ·
+    `sha256(b'abc')` ถูก) = ถูกเฉพาะข้อมูลที่จบในบล็อกเดียว · ค่าที่ได้คงที่ จึงยังใช้ "เทียบบอร์ดกับบอร์ด" ได้ แต่**เทียบกับ hash บนโน้ตบุ๊กไม่ได้**
+    → `m1w_files.py` ใช้ `ubinascii.crc32` (ตรงกับ `zlib.crc32`) + ความยาวแทน
+14. **ปุ่ม BOOT (IO16) คือขาเลือกโหมดบูตของ K210** กดค้างก่อนเสียบไฟ = เข้าโหมดแฟลช (ISP) ไม่รัน MaixPy ·
+    ทางหนีของ `main.py` จึงให้กด**หลัง**เสียบไฟ ระหว่าง LED กะพริบ
+15. 🚩 **K210 ค้างทั้งตัว 2 ครั้งใน 2026-12-21** (CH340 ยังอยู่ · Ctrl+C ได้ 0 ไบต์ · ถอดเสียบหาย) ทั้งสองครั้งหลังเปิด/ปิดพอร์ตติดกันหลายรอบ
+    ⬜ สมมติฐาน: DTR/RTS กระตุกตอนเปิด/ปิดพอร์ตจนเข้า ISP (ขาเดียวกับกับดัก 1) หรือไฟตกจาก USB พอร์ตเดียว · ยังแยกไม่ได้
+
 ## ข้อห้าม
 
 - ❌ ห้ามเขียนเฟิร์มแวร์ลง ESP8285 (ยกเลิกแผนแล้ว 2026-12-17)
-- ❌ ห้ามเขียน/ลบไฟล์ใน `/flash` ของ Maix โดยไม่ขอเจ้าของบอร์ด · โดยเฉพาะ `freq.conf`
+- ⚠️ เขียน `/flash` ของ K210 ได้แล้ว (2026-12-21) แต่**สำรองไฟล์เดิมก่อนเสมอ** · ❌ ห้ามแตะ `freq.conf`
 - ❌ ห้ามต่อสาย ESP32 เข้า IO6/IO7 ของ M1W (เป็นของ 8285)
 - ⚠️ `03_8285_scan.txt` ส่ง `AT+UART_CUR` ซึ่งเป็นค่าชั่วคราว ไม่ลงแฟลชของ 8285 · ถอดไฟแล้วหาย
 - 🚨 **โควตา ThingsBoard Free 1M data points/เดือน** — อย่าตั้ง `--count` สูงแล้วปล่อยทิ้ง
