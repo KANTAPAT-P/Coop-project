@@ -62,6 +62,7 @@ cd test_scripts/m1w
 | [m1w/e2_m1w_uart.py](m1w/e2_m1w_uart.py) | E2 | M1W ส่ง/รับ UART1 บน IO9/IO10 · โน้ตบุ๊กเป็นอีกฝั่ง | CP210x RXD → IO9 · GND (แล้วค่อยเพิ่ม TXD → IO10) | ❌ |
 | [m1w/e3_m1w_bridge.py](m1w/e3_m1w_bridge.py) | E3 | โค้ดบน M1W (ฝังเป็นสตริงในสคริปต์) ส่ง JSON เข้า ESP32 → ThingsBoard · ตัวที่ใช้ตอน E3 ผ่าน | M1W IO9 → ESP32 GPIO16 · IO10 ← GPIO17 · GND | ❌ (ค่าขึ้น ThingsBoard) |
 | [m1w/m1w_run.py](m1w/m1w_run.py) + [m1w/send_fake.py](m1w/send_fake.py) | M2 | วาง [firmware/m1w/link.py](../firmware/m1w/link.py) + `send_fake.py` เข้า REPL (paste mode) แล้วเรียก `run()` · จะแทน `e3_m1w_bridge.py` เมื่อรันผ่านบนบอร์ดแล้ว ⬜ | เหมือน E3 | ❌ ไม่ลง /flash · หายเมื่อรีเซ็ต |
+| [m1w/relay_selftest.py](m1w/relay_selftest.py) | W3 | ทดสอบตรรกะ `relay.py` บนโน้ตบุ๊ก ด้วย Link ปลอม + นาฬิกาปลอม: เน็ตหาย · ส่งซ้ำ · คิวเต็ม · สถานะไม่หาย · `--mutate` แกล้งปิดการส่งซ้ำแล้วต้องล้ม | ไม่ต้อง (venv ของโปรเจกต์) | ❌ |
 | [m1w/m1w_files.py](m1w/m1w_files.py) | ลง /flash | จัดการไฟล์ใน `/flash` ของ K210: `ls` · `crc` · `get` (สำรองลงโน้ตบุ๊ก) · `put` (เขียน `.tmp` → ตรวจ crc32 + ขนาด → rename) · `mv` | USB อย่างเดียว | ✅ **เขียน /flash** · กัน `freq.conf` ไว้ในโค้ด · `mv` ไม่ทับไฟล์ที่มีอยู่ |
 
 ตัวอย่างคำสั่ง (รันจากโฟลเดอร์ของสคริปต์นั้น)

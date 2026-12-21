@@ -115,20 +115,31 @@ class Link:
             return 0
         return self.time_ms + time.ticks_diff(time.ticks_ms(), self.time_tick)
 
+    def send_line(self, msg):
+        # ส่ง JSON หนึ่งบรรทัดที่ประกอบแล้ว · คืนผลสี่แบบ ให้ผู้เรียกตัดสินว่าจะส่งซ้ำไหม
+        #   'ok'       ESP32 ตอบ OK = เข้าคิว MQTT ของ ESP32 แล้ว (ยังไม่ใช่ ThingsBoard ตอบรับ)
+        #   'offline'  ERR offline = ESP32 ยังไม่ได้ต่อ MQTT · ส่งซ้ำทีหลังได้
+        #   'timeout'  ไม่ตอบใน 1 s (สายหลุด / ESP32 ไม่ได้รัน bridge / OK หายกลางทาง) · ส่งซ้ำได้
+        #   'rejected' ERR อื่น (json / long) = บรรทัดนี้ผิดเอง ส่งซ้ำก็ผิดเหมือนเดิม
+        self.u.write(msg + '\n')
+        self.n_sent += 1
+        self.last = self.wait(1000, (b'OK', b'ERR'))
+        for ln in self.last:
+            if ln.startswith(b'OK'):
+                self.n_ok += 1
+                return 'ok'
+            if ln.startswith(b'ERR'):
+                self.n_err += 1
+                return 'offline' if b'offline' in ln else 'rejected'
+        self.n_err += 1
+        return 'timeout'
+
     def send(self, values, ts=None):
-        # ส่ง telemetry หนึ่งชุด (dict) · คืน True เมื่อ ESP32 ตอบ OK
-        # OK = เข้าคิว MQTT ของ ESP32 แล้ว ยังไม่ใช่ ThingsBoard ตอบรับ
+        # ส่ง telemetry หนึ่งชุด (dict) · คืน True เมื่อ ESP32 ตอบ OK (ไม่ส่งซ้ำเอง — relay.py ทำ)
         if ts is None:
             ts = self.now_ms()
         if ts:
             msg = ujson.dumps({'ts': ts, 'values': values})
         else:
             msg = ujson.dumps(values)
-        self.u.write(msg + '\n')
-        self.n_sent += 1
-        self.last = self.wait(1000, (b'OK', b'ERR'))
-        if any(ln.startswith(b'OK') for ln in self.last):
-            self.n_ok += 1
-            return True
-        self.n_err += 1   # ได้ ERR หรือเงียบ (สายหลุด / ESP32 ไม่ได้รัน bridge)
-        return False
+        return self.send_line(msg) == 'ok'
