@@ -10,7 +10,7 @@
 |---|---|---|---|
 | [link.py](link.py) | M2 | คุยกับ ESP32 bridge: `ping()` · `sync_time()` · `send(dict)` · จำเวลาจริงจาก `TIME` ของ ESP32 แล้วใส่ `ts` เอง | ⬜ ทดสอบด้วยไฟล์นี้ (E3 รอบแรกใช้โค้ดชุดเดียวกันที่พิมพ์เข้า REPL ตรงๆ) |
 | [send_fake.py](../../test_scripts/m1w/send_fake.py) (อยู่ใน `test_scripts/`) | M2 | ตัวทดสอบ: ส่งค่าปลอม `m1w_seq` · `m1w_fake` ขึ้น ThingsBoard ด้วย `link.py` | เหมือนข้างบน |
-| — | M3 | รับ JSON จากบอร์ดเขียวทาง UART แล้วส่งต่อ | ⬜ |
+| [relay.py](relay.py) | M3 / W3 | รับ `SENS` (ข้อมูลบอร์ดเขียวที่มาทาง ESP-NOW) → ตรวจ `seq` ซ้ำ/หาย/รีเซ็ต + JSON เสีย → แนบสถานะ `m1w_*` ทุก 10 ข้อความหรือเมื่อมีปัญหา → ส่งต่อด้วย `link.py` · `evaluate()` = ที่เสียบของ M5 | ✅ W3 ผ่าน 2026-12-21 (3/3) |
 | — | M4 | Modbus master อ่านบอร์ดเขียว + PZEM ทาง RS485 | ⬜ |
 | — | M5 | ตัวประเมิน z-score + โหวต + ด่าน k ใน m | ⬜ |
 
@@ -31,7 +31,13 @@ cd test_scripts/m1w
 
 สคริปต์ทดสอบทั้งหมด (รวม E2/E3 และการไล่ปัญหา ESP8285) อยู่ใน [test_scripts/](../../test_scripts/README.md)
 
-ต่อสายก่อน: M1W IO9 → ESP32 GPIO16 · IO10 ← GPIO17 · GND — GND (ห้ามต่อสายไฟระหว่างบอร์ด)
+ต่อสายก่อน: M1W IO9 → ESP32 GPIO16 · IO10 ← GPIO17 · GND — GND
+ไฟเลี้ยง bridge จากขา **5V ของ M1W → VIN ของ ESP32** ได้ (ใช้อยู่ตั้งแต่ W2) · ห้ามเข้า 3V3 · ห้ามเสียบ USB ของ bridge พร้อมกัน
+
+W3 (relay):
+```powershell
+& $py -I m1w_run.py COM5 ../../firmware/m1w/link.py ../../firmware/m1w/relay.py --call "run(100)" --until W3_SUMMARY --timeout 130
+```
 
 ⬜ **ถ้าจะให้ M1W ทำงานเองโดยไม่ต่อโน้ตบุ๊ก** ต้องคัดลอก `link.py` + ไฟล์หลักลง `/flash`
 และตั้งเป็น `main.py` → **ขอเจ้าของบอร์ดก่อน** และสำรอง 5 ไฟล์เดิม (hash อยู่ใน

@@ -30,22 +30,21 @@ def listen(secs=100):
     seqs = []
     t0 = time.ticks_ms()
     while time.ticks_diff(time.ticks_ms(), t0) < secs * 1000:
-        for ln in l._poll():
-            if not ln.startswith(b'SENS '):
-                other += 1          # TIME ทุก 60 s เป็นปกติ
-                print('other', ln[:60])
-                continue
+        for ln in l._poll():        # SENS ถูกแยกเข้า l.sens แล้ว ที่เหลือคือบรรทัดอื่น
+            other += 1              # TIME ทุก 60 s เป็นปกติ
+            print('other', ln[:60])
+        for p in l.pop_sens():
             try:
-                s = _seq(ujson.loads(ln[5:].decode()))
+                s = _seq(ujson.loads(p.decode()))
             except Exception as e:
                 bad += 1
-                print('bad', e, ln[:60])
+                print('bad', e, p[:60])
                 continue
             n += 1
             seqs.append(s)
             if last is not None and s is not None and s != last + 1:
                 gaps += 1
             last = s
-            print('SENS', time.ticks_diff(time.ticks_ms(), t0) // 1000, 's', ln[5:120])
+            print('SENS', time.ticks_diff(time.ticks_ms(), t0) // 1000, 's', p[:115])
         time.sleep_ms(20)
     print('W2_SUMMARY sens', n, 'bad', bad, 'gaps', gaps, 'other', other, 'seqs', seqs)

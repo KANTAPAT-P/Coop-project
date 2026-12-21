@@ -4,6 +4,7 @@
 # โปรโตคอล (แหล่งเดียว): หัวไฟล์ firmware/uart_mqtt_bridge/main/app_main.c
 #   M1W ส่ง JSON หนึ่งก้อนต่อบรรทัด -> ESP32 ตอบ "OK <n>" หรือ "ERR <เหตุผล>"
 #   "PING" -> "PONG" · "TIME?" -> "TIME <ms>" · ESP32 ส่ง TIME เองทุก 60 s
+#   ESP32 ส่ง "SENS <json>" เมื่อได้ข้อมูลจากบอร์ดเขียวทาง ESP-NOW (W2/W3) -> เก็บเข้าคิว self.sens
 #
 # ทำไมเวลา (ts) มาจาก M1W ไม่ใช่ปล่อยให้ ESP32 ใส่:
 #   เวลาที่ถูกคือ "ตอนวัด" ไม่ใช่ "ตอนส่ง" — วันที่ M1W ประเมินหน้าต่างเสร็จแล้วค่อยส่ง
@@ -22,6 +23,7 @@ from board import board_info
 TX_PIN = 9
 RX_PIN = 10
 BAUD = 115200
+SENS_MAX = 20     # คิว SENS ค้างได้กี่บรรทัด (มาทุก 30 s · 20 = 10 นาที) · เต็มแล้วทิ้งตัวเก่าสุด + นับ n_sens_drop
 
 
 def esp8285_off():
@@ -49,6 +51,8 @@ class Link:
         self.n_ok = 0
         self.n_err = 0
         self.last = []        # คำตอบของบรรทัดล่าสุด ไว้ดูตอนไล่ปัญหา
+        self.sens = []        # payload จาก "SENS <json>" (bytes ไม่รวมคำนำหน้า) รอให้ผู้เรียกหยิบไป
+        self.n_sens_drop = 0
 
     def _poll(self):
         # อ่านของที่เข้ามา ตัดเป็นบรรทัด · จับ TIME ไว้ทุกครั้งที่ผ่านมา ไม่ว่ากำลังรออะไรอยู่
@@ -60,6 +64,13 @@ class Link:
             line, self.buf = self.buf.split(b'\n', 1)
             line = line.strip()
             if not line:
+                continue
+            if line.startswith(b'SENS '):
+                # แยกเข้าคิวเสมอ ไม่ส่งคืนใน out — ไม่งั้น SENS ที่มาระหว่าง send() รอ OK จะถูกกลืนหาย
+                self.sens.append(line[5:])
+                if len(self.sens) > SENS_MAX:
+                    self.sens.pop(0)
+                    self.n_sens_drop += 1
                 continue
             if line.startswith(b'TIME '):
                 try:
@@ -80,6 +91,12 @@ class Link:
                 if want and any(ln.startswith(w) for w in want):
                     return got
             time.sleep_ms(10)
+        return got
+
+    def pop_sens(self):
+        # หยิบ payload จากบอร์ดเขียวที่ค้างอยู่ทั้งหมด (ตามลำดับที่มา) · ว่าง = []
+        self._poll()
+        got, self.sens = self.sens, []
         return got
 
     def ping(self):

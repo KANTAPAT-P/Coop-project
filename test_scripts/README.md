@@ -81,6 +81,9 @@ cd test_scripts/m1w;  & $py -I e2_m1w_uart.py COM5 COM6 --rx
 # W2 — M1W ฟังบรรทัด SENS ที่ bridge ส่งต่อ (bridge แฟลช ESPNOW_FORWARD_TO_LINK 1 · เลี้ยงด้วย 5V จาก M1W ได้)
 cd test_scripts/m1w;  & $py -I m1w_run.py COM5 ../../firmware/m1w/link.py listen_sens.py --call "listen(100)" --until W2_SUMMARY --timeout 130
 
+# W3 — M1W ส่งต่อข้อมูลบอร์ดเขียวขึ้น ThingsBoard (relay.py อยู่ใน firmware เพราะเป็นโค้ดใช้จริง)
+cd test_scripts/m1w;  & $py -I m1w_run.py COM5 ../../firmware/m1w/link.py ../../firmware/m1w/relay.py --call "run(100)" --until W3_SUMMARY --timeout 130
+
 # M2 — M1W ส่งผ่าน ESP32 ด้วย link.py
 cd test_scripts/m1w;  & $py -I m1w_run.py COM5 ../../firmware/m1w/link.py send_fake.py --call "run(5, 201)" --until M2_SUMMARY
 ```
