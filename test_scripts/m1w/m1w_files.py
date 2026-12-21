@@ -166,9 +166,18 @@ def main():
     s.port, s.baudrate, s.timeout = port, 115200, 0.1
     s.dtr = s.rts = False   # Maix: DTR/RTS ต่อ RST/BOOT ของ K210 — ต้องต่ำก่อน open()
     s.open()
-    s.write(b"\x03\r\n")    # หยุด main.py ที่อาจรันอยู่
-    if b">>>" not in drain(s, 1.0):
-        sys.exit(f"ไม่เห็น '>>>' บน {port}")
+    # หยุด main.py ที่อาจรันอยู่ · ลอง Ctrl+C ซ้ำทุก 1 s นานสุด 20 s
+    # เพราะเปิดพอร์ตแล้วบอร์ดอาจรีเซ็ต (⬜ สงสัย DTR/RTS) → boot.py กะพริบ 10 s ก่อนถึง main.py
+    # เดิมรอ 1 s ครั้งเดียว ยอมแพ้ก่อนบอร์ดพร้อม (เจอ 2026-12-21)
+    seen = b""
+    for _ in range(20):
+        s.write(b"\x03\r\n")
+        seen += drain(s, 1.0)
+        if b">>>" in seen:
+            break
+    else:
+        tail = seen[-200:].decode("utf-8", "replace")
+        sys.exit(f"ไม่เห็น '>>>' บน {port} ใน 20 s · ได้ {len(seen)} ไบต์ · ท้าย: {tail!r}")
     paste(s, HELPER)
     if op == "ls":
         print(call(s, "_ls()", "ENDLS").replace("\r", ""))
