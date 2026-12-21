@@ -188,6 +188,7 @@ rule chain **ไม่ตัดสิน** ให้แปลง `verdict` จ�
 · ห้ามตั้งเกณฑ์บน feature ดิบ · ชั้นแนวโน้มอยู่นอก rule chain
 🚨 **อย่าแก้ Root Rule Chain จนโหนด save timeseries หลุด** ข้อมูลจะไม่ถูกเก็บและแดชบอร์ดว่างโดยไม่มี error
 → แยกเป็น rule chain ของเราแล้วต่อจาก Root · 🚨 **LINE Notify ปิดบริการไปแล้ว (31 มี.ค. 2025)** ถ้าจะส่งเข้า LINE ต้องใช้ Messaging API
+🚨 **dashboard (Line chart): แกน y ที่ Decimals = 0 บังคับขีดเป็นจำนวนเต็ม → แกนกลายเป็น 0–1 แม้ Min/Max เป็น Auto** ค่า rms ~0.003 g จึงแบนติดพื้น · แก้ที่ Appearance → Y axes → Decimals = 4 (ยืนยัน 2026-12-21) · legend "Avg" = ค่าสรุปในคำอธิบาย ไม่ใช่การเฉลี่ยข้อมูล · 🚨 กราฟเส้นลากเส้นตรงข้ามช่วงที่ไม่มีข้อมูล (เน็ตหาย 44 นาทีดูเหมือนเครื่องนิ่ง) → ใช้การ์ด `seq` + เวลาอัปเดตคู่กัน · 🚨 **การ์ด Value card ไม่ขยับเวลาเมื่อค่าเท่าเดิม** (`bridge_rssi` −48 ค้าง 12:47:04 ทั้งที่ Latest telemetry เป็น 13:27:04 = เก็บปกติ ปัญหาอยู่ที่ widget) → ใช้เวลาบนการ์ดบอกว่ายังทำงานได้เฉพาะ key ที่เปลี่ยนทุกครั้ง (`seq` · `bridge_up_s`) · ตัวนับสะสมใช้ Line type = Step · ⬜ ตรวจ Aggregation/limit ของ timewindow (6 ชม. = 720 จุด)
 
 🆕 **"Anomaly Score" / "Score Index" = ฟีเจอร์ anomaly detection ของ Trendz Analytics** (พี่เลี้ยงให้ไปหา 2026-12-16 · อ่านเอกสารทางการ · ⬜ ยังไม่ได้ลอง)
 - Trendz = ส่วนเสริมของ ThingsBoard · หน้า pricing (FAQ) บอกว่า **Cloud แผน Free มี Trendz Analytics** ⬜ ตรวจในบัญชีจริง
@@ -207,7 +208,7 @@ rule chain **ไม่ตัดสิน** ให้แปลง `verdict` จ�
 เป็นค่าอื่นเช่น `1884:1883` (UI อยู่ที่ 8080 ไม่ชนกับ Grafana 3000 และ InfluxDB 8086)
 
 🆕 **ผู้ใช้มีบัญชี ThingsBoard Cloud แล้ว (2026-12-16 · Tenant administrator)** = SaaS ที่ ThingsBoard โฮสต์ให้ ฐานเป็น PE
-(เมนูมี Integrations · White labeling · Edge management · AI Assistant) · ✅ **บัญชีส่วนตัวที่สมัครเอง ไม่ใช่ของบริษัท** · ⬜ แผนที่ใช้อยู่
+(เมนูมี Integrations · White labeling · Edge management · AI Assistant) · ✅ **บัญชีส่วนตัวที่สมัครเอง ไม่ใช่ของบริษัท** · ⬜ แผนที่ใช้อยู่ · เวอร์ชัน **v4.4.2.1PAAS-EU** (ท้ายหน้า dashboard 2026-12-21)
 - ⚠️ ใช้แต่ฟีเจอร์ที่ CE มีด้วย (device API · rule chain · alarm · dashboard) ถ้าวันหนึ่งต้องย้ายไป CE ที่ตั้งเอง/ของบริษัท จะย้ายได้
   · device API (MQTT/HTTP + access token) เหมือนกันทุกรุ่น → โค้ดฝั่ง IG502 ไม่ต้องแก้ · Integrations · White labeling · entity group ย้ายไป CE ไม่ได้
 - ⚠️ ข้อมูลผ่าน IG502/LTE ของบริษัทเข้าบัญชีส่วนตัว → ต้องขออนุญาต (ข้อเดียวกับ GCP ข้างล่าง)
@@ -2033,6 +2034,8 @@ M1W = โมดูล **Kendryte K210** (RISC-V 64 บิต 2 คอร์ · �
     · 🚨 ปุ่ม BOOT (IO16) = ขาเลือกโหมดบูต · กดค้างก่อนเสียบไฟ = เข้า ISP · ทางหนีของ `main.py` ให้กดหลังเสียบ (⬜ ยังไม่ได้ลอง)
     · 🚨 Git Bash แปลง `/flash/x` เป็น `C:/Program Files/Git/flash/x` เงียบๆ → `MSYS_NO_PATHCONV=1`
     · 🚩 K210 ค้างทั้งตัว 2 ครั้ง (ถอดเสียบหาย) หลังเปิด/ปิดพอร์ตหลายรอบ ⬜ DTR/RTS พาเข้า ISP หรือไฟตก · ⬜ ไม่มี watchdog → ยังต้องรันยาวพิสูจน์
+    · ✅ **ทดสอบเน็ตหาย 44 นาที (2026-12-21):** กลับมาเองใน ~1 นาที · ไม่มีอะไรรีบูต · หาย 88 = กลางอากาศ 43 (`m1w_miss`) + ถึง bridge แล้วโดนทิ้ง 45 (`bridge_drop`) → ส่งซ้ำ `ERR offline` กู้ได้ครึ่งหนึ่ง ⬜ · 🚩 สถานะ `m1w_*` หายไปกับข้อความที่โดนทิ้ง ⬜
+    · เปิดไฟแต่ละครั้ง: ข้อความแรกโดน `ERR offline` (ถึง bridge ก่อน MQTT ต่อเสร็จ) + ขยะ 1 บรรทัดโดน `ERR json` (ตัวเลข bridge ลงตัว 9 = 8 + 1) ⬜ ให้ relay ส่งซ้ำ
     · bridge กินไฟจาก 5V ของ M1W → ถอดเสียบ M1W = bridge รีบูตด้วย · รายละเอียด `docs/poc-integration-plan.md` หัวข้อ 4.1 + 5.1
   · 🔁 **2026-12-17 เปลี่ยนแผน (พี่เลี้ยงตัดสิน): เลิกใช้ ESP8285 ในโมดูล · ไม่เขียนเฟิร์มแวร์ · ใช้ ESP32 ตัวแยกทำ WiFi แทน** ⬜ ยังไม่ได้ของ/รุ่น
     ✅ ได้ ESP32 DevKit 30 ขา (USB-C) มาแล้ว · ✅ เฟิร์มแวร์ `firmware/uart_mqtt_bridge/` · ✅ **E1 ผ่าน 2026-12-17** (โน้ตบุ๊ก → CP210x → ESP32 → ThingsBoard · ปกติ 5/5 ขึ้นครบ · บรรทัดเสีย 4/4 ถูกปฏิเสธ ไม่หลุดขึ้น) · ✅ **E2 ผ่าน 2026-12-17 ทั้งสองทิศ** (M1W IO9 → CP210x ครบ 5/5 · CP210x → IO10 M1W รับครบ) · ✅ **E3 = M2 ผ่าน 2026-12-17** (M1W → ESP32 OK 5/5 · ThingsBoard ขึ้น `m1w_seq` 105) · โค้ด MaixPy → `firmware/m1w/` (ลง /flash แล้ว 2026-12-21 · ดูบรรทัด W4 ข้างบน) · 📂 สคริปต์ทดสอบ UART ทั้งหมด + วิธีต่อสาย → `test_scripts/README.md` · ลิงก์ M1W IO9→GPIO16 · IO10←GPIO17 · 115200
