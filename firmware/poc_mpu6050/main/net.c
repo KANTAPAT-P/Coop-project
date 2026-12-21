@@ -12,6 +12,7 @@
 #include "esp_netif_sntp.h"
 #include "esp_log.h"
 #include "mqtt_client.h"
+#include "config.h"
 
 #if __has_include("secrets.h")
 #include "secrets.h"
@@ -104,6 +105,10 @@ void net_start(void)
         ESP_LOGW(TAG, "NTP not synced yet — sending without ts");
     }
 
+#if SEND_VIA_ESPNOW
+    ESP_LOGI(TAG, "SEND_VIA_ESPNOW=1 -> MQTT not started (data goes through the bridge)");
+    return;
+#endif
     esp_mqtt_client_config_t mc = {
         .broker.address.uri = TB_URI,
         .credentials.username = TB_TOKEN,       // ThingsBoard: username = access token

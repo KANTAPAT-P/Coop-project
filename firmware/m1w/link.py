@@ -36,6 +36,12 @@ class Link:
         fm.register(tx, fm.fpioa.UART1_TX, force=True)
         fm.register(rx, fm.fpioa.UART1_RX, force=True)
         self.u = UART(UART.UART1, baud, timeout=200, read_buf_len=4096)
+        # ⬜ สมมติฐาน (2026-12-21 ยังไม่ได้พิสูจน์): ครั้งแรกหลังเปิดไฟ ขา TX เปลี่ยนจาก GPIO เป็น UART ตอน register
+        # อาจมีไบต์ขยะไปค้างในบัฟเฟอร์บรรทัดของ bridge → คำสั่งแรก ("PING") ถูกต่อท้ายขยะ ได้ ERR แทน PONG
+        # ส่ง '\n' ปิดบรรทัดขยะนั้นทิ้ง (bridge ตอบ ERR หรือไม่ตอบ) แล้วล้างคำตอบก่อนคำสั่งจริง
+        self.u.write('\n')
+        time.sleep_ms(100)
+        self.u.read()
         self.buf = b''
         self.time_ms = 0      # เวลาจริงล่าสุดที่ ESP32 บอก (ms UTC) · 0 = ยังไม่รู้
         self.time_tick = 0    # ticks_ms ตอนได้เวลานั้นมา

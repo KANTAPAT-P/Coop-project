@@ -5,6 +5,7 @@
 //   2. อ่าน accel ผ่าน FIFO ที่ ~1 kHz · ตัดเป็นหน้าต่าง WINDOW_N ตัวอย่าง
 //   3. คำนวณ rms ต่อแกน (ลบค่าเฉลี่ยก่อน = ตัดแรงโน้มถ่วง 1 g ออก เหลือแต่การสั่น)
 //   4. ทุก PUBLISH_PERIOD_S ส่ง 8 ค่าขึ้น ThingsBoard
+//      SEND_VIA_ESPNOW=1 (config.h) → ส่ง payload เดียวกันทาง ESP-NOW ไปหา ESP32 bridge แทน (W1)
 //
 // ค่าสถานะที่ส่งไปด้วย — บทเรียน "ข้อความไหลครบ ≠ ระบบใช้งานได้" (CLAUDE.md หัวข้อ 7)
 //   fs_hz     อัตราสุ่มที่วัดได้จริง (ตัวอย่าง ÷ เวลา) ไม่ใช่ค่าที่ตั้ง · ควรใกล้ 1000
@@ -26,6 +27,7 @@
 #include "sensor.h"
 #include "i2c_scan.h"
 #include "net.h"
+#include "espnow_link.h"
 
 static const char *TAG = "poc";
 static float s_x[WINDOW_N], s_y[WINDOW_N], s_z[WINDOW_N];
@@ -71,6 +73,9 @@ void app_main(void)
     ESP_LOGI(TAG, "%s on SDA=%d SCL=%d addr=0x%02x", sensor_name(), sda, scl, addr);
 
     net_start();
+#if SEND_VIA_ESPNOW
+    espnow_link_start();
+#endif
 
     int fill = 0;
     bool have_window = false;
@@ -120,12 +125,23 @@ void app_main(void)
 
             if (!have_window) {
                 ESP_LOGW(TAG, "no complete window yet, skip publish");
-            } else if (net_publish_telemetry(payload)) {
+            }
+#if SEND_VIA_ESPNOW
+            // ok/fail ของรอบนี้มาทีหลังใน send cb → ตัวเลขที่พิมพ์คือของรอบก่อนๆ (เหมือน acked ของ MQTT)
+            else if (espnow_link_send(payload, strlen(payload))) {
+                ESP_LOGI(TAG, "espnow %s | sent %" PRIu32 " ok %" PRIu32 " fail %" PRIu32 " i2c_err %" PRIu32,
+                         vals, espnow_link_sent(), espnow_link_ok(), espnow_link_fail(), i2c_err);
+            } else {
+                ESP_LOGW(TAG, "espnow not sent %s", vals);
+            }
+#else
+            else if (net_publish_telemetry(payload)) {
                 ESP_LOGI(TAG, "pub %s | sent %" PRIu32 " acked %" PRIu32 " i2c_err %" PRIu32,
                          vals, net_sent(), net_acked(), i2c_err);
             } else {
                 ESP_LOGW(TAG, "not published (MQTT not connected) %s", vals);
             }
+#endif
             period_samples = period_ovf = period_dup = 0;
             t0 = now;
             next_pub += (int64_t)PUBLISH_PERIOD_S * 1000000;

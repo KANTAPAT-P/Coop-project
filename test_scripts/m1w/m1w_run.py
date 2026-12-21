@@ -18,6 +18,9 @@ from pathlib import Path
 
 import serial
 
+# คอนโซล Windows ภาษาไทยเป็น cp874 ไม่มีตัวอย่าง '·' ที่อยู่ในคอมเมนต์ของ link.py → print ล้มทั้งสคริปต์
+sys.stdout.reconfigure(errors="backslashreplace")
+
 
 def drain(s, secs):
     buf = b""
@@ -36,7 +39,8 @@ def paste(s, code):
         time.sleep(0.03)
     s.write(b"\x04")                      # Ctrl+D = จบ แล้วรันทั้งก้อน
     out = drain(s, 1.0)
-    if b"Traceback" in out or b"Error" in out:
+    # ดูแค่ Traceback: REPL ทวนโค้ดที่วางกลับมาด้วย คำว่า "Error" จึงโผล่จากโค้ดเอง (เช่น except ValueError) = เตือนผิด
+    if b"Traceback" in out:
         print(out.decode("utf-8", "replace"))
         sys.exit("วางโค้ดไม่ผ่าน — ดู error ข้างบน")
 

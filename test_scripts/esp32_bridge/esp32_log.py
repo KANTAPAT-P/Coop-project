@@ -20,7 +20,8 @@ import serial
 port = sys.argv[1]
 secs = float(sys.argv[2]) if len(sys.argv) > 2 else 30.0
 KEYS = ("bridge", "net", "WiFi", "MQTT", "NTP", "refused", "error",
-        "E (", "W (", "link UART", "rst:")
+        "E (", "W (", "link UART", "rst:",
+        "espnow", "poc")      # W1: ตัวรับ ESP-NOW บน bridge · ตัวส่งบนบอร์ดเขียว (poc_mpu6050)
 
 s = serial.Serial()
 s.port = port

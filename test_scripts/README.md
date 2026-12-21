@@ -40,10 +40,13 @@ cd test_scripts/m1w
 |---|---|---|---|
 | COM5 | CH340 | 1A86:7523 | **Maix Dock หรือ ESP32 DevKit** — ทั้งคู่ใช้ CH340 จึงได้ COM5 เหมือนกัน |
 | COM6 | CP210x | 10C4:EA60 | สาย USB-TTL (HW-309) |
+| COM3 | CP210x | 10C4:EA60 | บอร์ดเขียว (ESP32 + MPU6050) · เห็นครั้งแรก 2026-12-21 |
 
 ดูพอร์ตที่มีอยู่: `& $py -m serial.tools.list_ports -v`
 🚨 **ก่อนรันทุกครั้ง ให้แน่ใจว่า COM5 เป็นบอร์ดที่ตั้งใจ** ใช้ `m1w/maix_probe.py` (ต้องเห็น `>>>`)
 หรือ `esp32_bridge/esp32_log.py` (ต้องเห็น log ของ ESP-IDF)
+💡 **เลข COM สลับได้ตามช่อง USB → แยกบอร์ด ESP32 ด้วย MAC ที่ฝังในชิป ไม่ใช่เลข COM**: `& $py -m esptool --port COMx read-mac`
+(bridge = `80:f3:da:4c:43:44` · บอร์ดเขียว = `ec:e3:34:fb:83:d4`) · ใช้ได้แม้สองบอร์ดเป็นชิป USB รุ่นเดียวกัน
 
 ## สคริปต์ — เรียงตามลำดับที่ใช้จริง
 
@@ -71,6 +74,12 @@ cd test_scripts/esp32_bridge;  & $py -I send_lines.py COM6 --count 5 --period 3 
 
 # E2 — M1W UART1
 cd test_scripts/m1w;  & $py -I e2_m1w_uart.py COM5 COM6 --rx
+
+# W1 — บอร์ดเขียว → ESP-NOW → bridge · อ่าน log สองพอร์ตพร้อมกัน แล้วเทียบ seq (bash)
+#   $PY -I esp32_log.py COM5 135 > bridge.txt & $PY -I esp32_log.py COM3 135 > green.txt & wait
+
+# W2 — M1W ฟังบรรทัด SENS ที่ bridge ส่งต่อ (bridge แฟลช ESPNOW_FORWARD_TO_LINK 1 · เลี้ยงด้วย 5V จาก M1W ได้)
+cd test_scripts/m1w;  & $py -I m1w_run.py COM5 ../../firmware/m1w/link.py listen_sens.py --call "listen(100)" --until W2_SUMMARY --timeout 130
 
 # M2 — M1W ส่งผ่าน ESP32 ด้วย link.py
 cd test_scripts/m1w;  & $py -I m1w_run.py COM5 ../../firmware/m1w/link.py send_fake.py --call "run(5, 201)" --until M2_SUMMARY
@@ -104,6 +113,9 @@ cd test_scripts/m1w;  & $py -I m1w_run.py COM5 ../../firmware/m1w/link.py send_f
 8. **สาย USB-C** — สายชาร์จอย่างเดียวทำให้บอร์ดติดไฟแต่ Windows ไม่เห็นอะไร ·
    สายที่ไฟไม่พอทำให้ได้ error 43 (VID_0000) · เช็คกับมือถือก่อน: ต้องขึ้นถามเรื่องโอนไฟล์
 9. **"OK" จาก ESP32 ยังไม่ใช่ "ขึ้น ThingsBoard แล้ว"** — แค่เข้าคิว MQTT · ต้องไปดู Latest telemetry ทุกครั้ง
+10. **`m1w_run.py --until` ต้องไม่ใช่คำที่อยู่ใน `--call`** — REPL ทวนคำสั่งกลับมา สคริปต์เห็นคำนั้นในคำที่ทวนแล้วหยุดอ่านทันที ผลหายเงียบๆ
+    → ต่อสตริงในโค้ด เช่น `print('PING'+'DONE')` แล้วใช้ `--until PINGDONE` · คำสั่ง `--call` ต้องเป็นบรรทัดเดียว (หลายบรรทัด = SyntaxError)
+11. **คอนโซล Windows ภาษาไทยเป็น cp874** พิมพ์ `·` ไม่ได้ → `print` ล้มทั้งสคริปต์ (แก้ใน `m1w_run.py` แล้วด้วย `errors="backslashreplace"`)
 
 ## ข้อห้าม
 

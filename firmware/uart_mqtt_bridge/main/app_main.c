@@ -17,6 +17,9 @@
 //     TIME <ms>      เวลาจริง UTC (ตอบ TIME? และส่งเองทุก TIME_PUSH_PERIOD_S)
 //     PONG
 //     READY          บูตเสร็จ + ลองต่อเน็ตแล้ว (ต่อได้หรือไม่ ดู OK / ERR offline ของบรรทัดถัดไป)
+//     SENS <json>    ข้อมูลเซ็นเซอร์ที่รับมาทาง ESP-NOW จากบอร์ดเขียว (ESPNOW_FORWARD_TO_LINK=1 เท่านั้น)
+//                    json = payload ของบอร์ดเขียวตามเดิม ({...} หรือ {"ts":ms,"values":{...}}) ผ่าน line_check แล้ว
+//                    ⚠️ ไม่มีคำตอบกลับ (M1W ไม่ต้องตอบ OK) · ข้อความเดียวกันอาจมาซ้ำ ตรวจด้วย "seq"
 //
 // ⚠️ "OK" = เข้าคิว MQTT แล้ว ยังไม่ใช่ broker ตอบรับ · ดู acked เทียบ pub ในสถานะ (บทเรียน QoS 1 ใน CLAUDE.md)
 // ⚠️ ตอนไม่มีเน็ต บรรทัดถูกทิ้ง (ERR offline) ไม่ได้เก็บไว้ส่งทีหลัง · ⬜ ถ้าต้องการต้องทำคิวเอง
@@ -33,6 +36,7 @@
 #include "config.h"
 #include "line_check.h"
 #include "net.h"
+#include "espnow_rx.h"
 
 static const char *TAG = "bridge";
 
@@ -51,6 +55,20 @@ static void reply(const char *fmt, ...)
     buf[n++] = '\n';
     uart_write_bytes(LINK_UART_NUM, buf, n);
 }
+
+#if ESPNOW_ENABLE && ESPNOW_FORWARD_TO_LINK
+// เขียนทั้งบรรทัดใน uart_write_bytes ครั้งเดียว — link_task ก็เขียนสายเดียวกัน
+// (driver ล็อกต่อครั้งที่เรียก ถ้าแบ่งเป็นหลายครั้ง บรรทัดของสอง task อาจแทรกกันกลางบรรทัด)
+static void sens_to_link(const char *json, size_t len)
+{
+    static char buf[5 + 250 + 2];
+    if (len > 250) return;
+    memcpy(buf, "SENS ", 5);
+    memcpy(buf + 5, json, len);
+    buf[5 + len] = '\n';
+    uart_write_bytes(LINK_UART_NUM, buf, 6 + len);
+}
+#endif
 
 static void push_time(void)
 {
@@ -96,12 +114,19 @@ static void handle_line(char *line, size_t len)
 
 static void publish_status(int64_t now_us)
 {
-    char vals[200], payload[260];
-    snprintf(vals, sizeof vals,
+    char vals[320], payload[380];
+    int n = snprintf(vals, sizeof vals,
              "{\"bridge_rx\":%" PRIu32 ",\"bridge_pub\":%" PRIu32 ",\"bridge_acked\":%" PRIu32
              ",\"bridge_err\":%" PRIu32 ",\"bridge_drop\":%" PRIu32 ",\"bridge_up_s\":%" PRId64
-             ",\"bridge_rssi\":%d}",
+             ",\"bridge_rssi\":%d",
              s_rx, s_pub, net_acked(), s_err, s_drop, now_us / 1000000, net_rssi());
+#if ESPNOW_ENABLE
+    // +3 คีย์ × 288 ครั้ง/วัน × 30 ≈ 26k/เดือน
+    n += snprintf(vals + n, sizeof vals - n,
+             ",\"bridge_en_rx\":%" PRIu32 ",\"bridge_en_bad\":%" PRIu32 ",\"bridge_en_drop\":%" PRIu32,
+             espnow_rx_count(), espnow_rx_bad(), espnow_rx_drop());
+#endif
+    snprintf(vals + n, sizeof vals - n, "}");
     int64_t ts = net_time_ms();
     if (ts) snprintf(payload, sizeof payload, "{\"ts\":%" PRId64 ",\"values\":%s}", ts, vals);
     else    snprintf(payload, sizeof payload, "%s", vals);
@@ -189,6 +214,13 @@ void app_main(void)
     // เริ่มฟังสายก่อนต่อเน็ต: ระหว่างรอ WiFi อีกฝั่งได้ "ERR offline" แทนความเงียบ
     xTaskCreate(link_task, "link", 6144, NULL, 5, NULL);
     net_start();
+#if ESPNOW_ENABLE
+#if ESPNOW_FORWARD_TO_LINK
+    espnow_rx_start(sens_to_link);
+#else
+    espnow_rx_start(NULL);
+#endif
+#endif
     reply("READY");
     push_time();
 }
