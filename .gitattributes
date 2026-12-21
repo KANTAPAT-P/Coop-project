@@ -10,3 +10,6 @@
 *.png  binary
 *.jpg  binary
 *.zip  binary
+
+# สำเนาไฟล์โรงงานของ M1W ต้องตรงทุกไบต์ (ScanI2C.py เป็น CRLF) ไว้คืนบอร์ดให้เจ้าของ
+firmware/m1w/factory_backup/** binary
