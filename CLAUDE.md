@@ -186,6 +186,25 @@ ThingsBoard แล้วเขียน `assessment` กลับเป็น te
 rule chain **ไม่ตัดสิน** ให้แปลง `verdict` จาก IG502 เป็น alarm ด้วย create alarm กับ clear alarm
 · ตั้ง device inactivity ให้ "ข้อมูลหยุดมา" เป็น alarm แยก ไม่ใช่ปล่อยให้ดูเหมือนปกติ · ส่งการแจ้งเตือนต่อ
 · ห้ามตั้งเกณฑ์บน feature ดิบ · ชั้นแนวโน้มอยู่นอก rule chain
+✅ **inactivity alarm ทำแล้ว 2026-12-22** rule chain ของเรา **"PdM alarms"** (message type switch → Inactivity Event → create alarm · Activity Event → clear alarm · type `Inactivity Timeout` · Major)
+ต่อจาก Message Type Switch ของ Root ด้วยเส้น Activity Event / Inactivity Event (Post telemetry → Save Timeseries ไม่ถูกแตะ · Root ฉบับก่อนแก้สำรองไว้ที่ `thingsboard/rule_chains/root_rule_chain_original.json`) · `inactivityTimeout` = 180000 (ms · server attribute ของ `fan01-test`)
+· **ทดสอบ A (ปิด hotspot 09:04 → เปิด 09:08):** alarm ขึ้น **09:07:31** (≈ 3 นาทีหลังข้อความสุดท้าย = timeout + รอบตรวจของ ThingsBoard) · clear เอง **09:08:23** (ขึ้นค้าง 52 s) · ครั้งเดียว
+· 🚨 **Alarm list ค่าเริ่มต้น Filter: Active → alarm ที่ clear แล้วหายจากรายการเหมือนไม่เคยเกิด** (ประวัติยังอยู่ ติ๊ก Cleared ถึงเห็น) → widget รายการ alarm บนแดชบอร์ดต้องโชว์ Cleared ด้วย ไม่งั้นเน็ตหลุดตอนกลางคืนไม่มีใครรู้
+· ✅ **ทดสอบ B (ถอดบอร์ดเขียวอย่างเดียว · M1W + bridge ทำงานต่อ · รอ ≥ 5 นาที): alarm ไม่ขึ้น · State ยัง Active** ตามที่คาด
+  เพราะ bridge ถือ MQTT ด้วย token ของ `fan01-test` (keepalive + สถานะทุก 5 นาทีนับเป็น activity) → 🚨 **inactivity ตอนนี้จับได้แค่ bridge/เน็ตหาย ไม่ใช่ข้อมูลการสั่นหยุด**
+  → ✅ **แก้แล้ว 2026-12-22: แยกเป็น gateway `bridge-01` + device ลูก `fan01`** (เปลี่ยนชื่อ `fan01-test` → `bridge-01` + ติ๊ก Is gateway · token เดิม · ประวัติ `bridge_*` `m1w_*` อยู่ต่อ · ประวัติ rms ก่อน 10:00 ค้างที่ `bridge-01`)
+  · เฟิร์มแวร์ bridge `GATEWAY_MODE 1` (`config.h`) · `route.c` แยกคีย์ `m1w_*` → device ตัวเอง · ที่เหลือ → `v1/gateway/telemetry` `{"fan01":[{"ts":…,"values":{…}}]}` · ไม่ต้องแก้ M1W
+    ทดสอบบนโน้ตบุ๊ก `test_scripts/esp32_bridge/route_selftest.c` 21/21 + แกล้งพัง 3 แบบจับได้ · flash แล้ว · `fan01` ถูกสร้างเองตอนข้อความแรก · `inactivityTimeout` = 180000 ทั้งสองตัว
+    · คีย์ใหม่ `bridge_sent` = จำนวน publish จริง → เทียบกับ `bridge_acked` แทน `bridge_pub` (หนึ่งบรรทัด = 2 publish)
+  · ✅ **ทดสอบ B ซ้ำ (ถอดบอร์ดเขียว 10:06): alarm ของ `fan01` ขึ้น 10:09:31 · `bridge-01` ไม่มี alarm** · ครั้งเดียว · ⬜ เวลา clear ตอนเสียบกลับ (สายบอร์ดเขียวถูกยืมไป)
+    → **alarm สองตัวบอกได้ว่าเสียตรงไหน:** `bridge-01` = เน็ต/bridge หาย · `fan01` อย่างเดียว = เซ็นเซอร์/บอร์ดเขียว/M1W ไม่ส่ง (⬜ ยังแยก M1W ค้างออกจากบอร์ดเขียวดับไม่ได้ · `m1w_*` อยู่กับ `bridge-01` ใช้ดูไขว้ได้)
+  · ⬜ แก้ alias ของกราฟ vibration / การ์ด `seq` บนแดชบอร์ดให้ชี้ `fan01`
+  inactivity ของ `fan01` = ข้อมูลการสั่นหยุด · ของ `bridge-01` = เน็ต/bridge หาย
+  · ✅ **ทดลองแล้ว 2026-12-22 ด้วย `test_scripts/thingsboard/tb_gateway_probe.py`** (เอกสารไม่ได้ระบุเรื่องนี้ · CE กับ Cloud เขียนเรื่อง keepalive ต่างกัน):
+    gateway ทดลอง `gw-test` ส่งให้ลูก `gwtest-a` ถึง 09:40:55 (timeout 120 s) แล้วส่งแค่ค่าของตัวเองทุก 60 s + keepalive 30 s → 09:44 **`gwtest-a` Inactive · `gw-test` Active**
+    = **activity ของลูกนับเฉพาะข้อความที่ส่งแทน ไม่นับ keepalive/ค่าของ gateway** · ครั้งเดียว · ไม่รู้วินาทีที่เปลี่ยน
+  · ✅ **ส่ง `v1/gateway/telemetry` ถึงชื่อที่ยังไม่มี โดยไม่ connect ก่อน → สร้าง device ให้เอง** (`gwtest-b` · profile `default`)
+    → 🚨 ชื่อลูกพิมพ์ผิด = device ใหม่เงียบๆ (ข้อมูลไม่ขึ้นแดชบอร์ด · กินโควตา 5 device) → ชื่อในเฟิร์มแวร์เป็นค่าคงที่ · ⬜ disconnect ทำให้ลูก inactive ทันทีไหม (ไม่ได้คำตอบ ลูก inactive ก่อนแล้ว)
 🚨 **อย่าแก้ Root Rule Chain จนโหนด save timeseries หลุด** ข้อมูลจะไม่ถูกเก็บและแดชบอร์ดว่างโดยไม่มี error
 → แยกเป็น rule chain ของเราแล้วต่อจาก Root · 🚨 **LINE Notify ปิดบริการไปแล้ว (31 มี.ค. 2025)** ถ้าจะส่งเข้า LINE ต้องใช้ Messaging API
 🚨 **dashboard (Line chart): แกน y ที่ Decimals = 0 บังคับขีดเป็นจำนวนเต็ม → แกนกลายเป็น 0–1 แม้ Min/Max เป็น Auto** ค่า rms ~0.003 g จึงแบนติดพื้น · แก้ที่ Appearance → Y axes → Decimals = 4 (ยืนยัน 2026-12-21) · legend "Avg" = ค่าสรุปในคำอธิบาย ไม่ใช่การเฉลี่ยข้อมูล · 🚨 กราฟเส้นลากเส้นตรงข้ามช่วงที่ไม่มีข้อมูล (เน็ตหาย 44 นาทีดูเหมือนเครื่องนิ่ง) → ใช้การ์ด `seq` + เวลาอัปเดตคู่กัน · 🚨 **การ์ด Value card ไม่ขยับเวลาเมื่อค่าเท่าเดิม** (`bridge_rssi` −48 ค้าง 12:47:04 ทั้งที่ Latest telemetry เป็น 13:27:04 = เก็บปกติ ปัญหาอยู่ที่ widget) → ใช้เวลาบนการ์ดบอกว่ายังทำงานได้เฉพาะ key ที่เปลี่ยนทุกครั้ง (`seq` · `bridge_up_s`) · ตัวนับสะสมใช้ Line type = Step · ⬜ ตรวจ Aggregation/limit ของ timewindow (6 ชม. = 720 จุด)
@@ -386,6 +405,7 @@ edge-pdm/
 ├── experiments/             ← บันทึกผลการทดลองแต่ละครั้ง
 ├── reports/                 ← กราฟและตารางสำหรับรายงาน
 ├── firmware/                ← โค้ดที่รันบนบอร์ด (ESP-IDF ของ ESP32 · MaixPy ของ M1W)
+├── thingsboard/             ← ค่าตั้งที่ export จาก ThingsBoard (Root ฉบับก่อนแก้ ไว้กู้กลับ) · ดู README ข้างใน
 ├── test_scripts/            ← สคริปต์ทดสอบฮาร์ดแวร์บนโต๊ะ ต้องมีคนต่อสาย+ดูผล (ไม่ใช่ unit test) · ดู README ข้างใน
 └── docs/                    ← เอกสารโปรเจกต์
 ```
@@ -2105,7 +2125,8 @@ M1W = โมดูล **Kendryte K210** (RISC-V 64 บิต 2 คอร์ · �
 → ESP32 / M1W ที่วางในบริษัทต้องได้เครือข่ายที่ออกไป ThingsBoard ได้ · **ถามพี่เลี้ยง/IT ไม่ใช่หาทางเลี่ยง firewall เอง**
 
 บอร์ดเขียวของพี่เลี้ยง (อ่านจากรูป): **ESP32-WROOM-32 · MPU6050 · W5500 + แจ็ค RJ45 (Ethernet) · USB micro-B ·
-วงจร `RELAY` · buck (ขด 220) + `5V-3V3` · ขั้วต่อเขียวหลายช่อง · ชิป 8 ขาข้างขั้ว ⬜ น่าจะเป็นตัวรับส่ง RS485**
+วงจร `RELAY` · buck (ขด 220) + `5V-3V3` · ขั้วต่อเขียวหลายช่อง · ชิป 8 ขาข้างขั้ว ~~น่าจะเป็นตัวรับส่ง RS485~~**
+🔁 อ่านป้ายแล้ว (2026-12-21) `5430` / `Tt 57A` / `PCK9G4` → **น่าจะ TI TPS5430 = buck 5.5–36 V 3 A ไม่ใช่ตัวรับส่ง RS485** (`Tt` น่าจะเป็นโลโก้ TI · ⬜ หาเอกสาร TI ยืนยันว่าป้ายบนตัวชิปเป็น `5430` ไม่เจอ · ⬜ วัด continuity ขา 8 (PH) ไปขด 220) → บอร์ดน่าจะรับไฟ 12–24 V ที่ขั้วเขียว · ⬜ ยังไม่รู้ว่ามี RS485 ไหม
 ⬜ ขอผังวงจร / ขา I2C ของ MPU6050 (ถ้าไม่มี สแกน I2C หาแอดเดรส 0x68 / 0x69)
 
 **เป้า: พิสูจน์ว่าค่าขึ้น dashboard ได้จริง** → ESP32 ส่ง MQTT ตรงเข้า ThingsBoard (WiFi หรือ W5500) ไม่ผ่าน gateway
