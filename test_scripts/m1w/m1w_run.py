@@ -40,6 +40,7 @@ def paste(s, code):
     s.write(b"\x04")                      # Ctrl+D = จบ แล้วรันทั้งก้อน
     out = drain(s, 1.0)
     # ดูแค่ Traceback: REPL ทวนโค้ดที่วางกลับมาด้วย คำว่า "Error" จึงโผล่จากโค้ดเอง (เช่น except ValueError) = เตือนผิด
+    # 🚨 คำว่า Traceback ในคอมเมนต์ของไฟล์ที่วางก็ทำให้เตือนผิดแบบเดียวกัน (เจอ 2026-12-22 กับ eval_board_check.py) → ห้ามเขียนคำนี้ในไฟล์ที่วาง
     if b"Traceback" in out:
         print(out.decode("utf-8", "replace"))
         sys.exit("วางโค้ดไม่ผ่าน — ดู error ข้างบน")

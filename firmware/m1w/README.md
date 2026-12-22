@@ -11,6 +11,7 @@
 | [link.py](link.py) | M2 | คุยกับ ESP32 bridge: `ping()` · `sync_time()` · `send(dict)` · จำเวลาจริงจาก `TIME` ของ ESP32 แล้วใส่ `ts` เอง | ✅ ใช้จริงใน W2 · W3 · ลง `/flash` แล้ว |
 | [send_fake.py](../../test_scripts/m1w/send_fake.py) (อยู่ใน `test_scripts/`) | M2 | ตัวทดสอบ: ส่งค่าปลอม `m1w_seq` · `m1w_fake` ขึ้น ThingsBoard ด้วย `link.py` | เหมือนข้างบน |
 | [relay.py](relay.py) | M3 / W3 | รับ `SENS` (ข้อมูลบอร์ดเขียวที่มาทาง ESP-NOW) → ตรวจ `seq` ซ้ำ/หาย/รีเซ็ต + JSON เสีย → **เข้าคิวขาออก** ส่งซ้ำเมื่อ `ERR offline`/ไม่ตอบ (คิว 240 = 2 ชม.) → แนบสถานะ `m1w_*` ตอนส่งสำเร็จ (ทุก 10 ข้อความหรือเมื่อตัวนับเปลี่ยน) · `evaluate()` = ที่เสียบของ M5 | ✅ W3 ผ่าน 2026-12-21 (3/3) · 🆕 คิวส่งซ้ำ: ผ่าน `relay_selftest.py` 10/10 บนโน้ตบุ๊ก · ✅ ลงบอร์ดแล้ว 2026-12-21 · ✅ เน็ตหาย 10 นาที: ถึง bridge 3 กู้ได้ 3 (`m1w_late` 3 · `m1w_lost` 0) |
+| [evaluator.py](evaluator.py) | M5 | ตัวประเมิน: ระดับความเร็ว → fs ที่วัดได้ → FIFO → z ต่อตัวชี้วัด (log ก่อน) → โหวต → ด่าน k ใน m · ตอบ `verdict` `score` (+ `severity` `caveat` `worst` เฉพาะตอนจำเป็น) · โมเดล JSON ที่ `/flash/model.json` · ไม่มีไฟล์ = ปิด · ไฟล์เสีย = `indeterminate`/`model_invalid` ทุกหน้าต่าง (ไม่ crash) | 🟡 โครง · ผ่าน `evaluator_selftest.py` 17/17 + mutate 12/12 · ✅ รันบนบอร์ดผ่าน REPL 13/13 (`eval_board_check.py` · 0.49 ms/หน้าต่าง 3 ตัว · 1.8 ms 24 ตัว) · ✅ ลง `/flash` 2026-12-22 (ไม่มีโมเดล = ปิด · ข้อมูลไหลเหมือนเดิม) · ⬜ ไม่มีโมเดลจริง |
 | [main.py](main.py) | ติดตั้ง | เปิดไฟแล้วรัน `relay.run()` วนไป · relay ล้ม = รอ 5 s เริ่มใหม่ · กด BOOT ระหว่าง LED กะพริบ = ไม่รัน (ได้ REPL ว่าง) | ✅ ลง `/flash` 2026-12-21 · เสียบไฟแล้วข้อมูลขึ้น ThingsBoard เองโดยไม่ต่อโน้ตบุ๊ก |
 | [factory_backup/](factory_backup/) | — | สำเนา 5 ไฟล์เดิมใน `/flash` ก่อนเขียนทับ (อ่าน 2026-12-21) · คืนสภาพโรงงานได้ด้วย `m1w_files.py put` | ไว้คืนบอร์ดให้เจ้าของ |
 | — | M4 | Modbus master อ่านบอร์ดเขียว + PZEM ทาง RS485 | ⬜ |
@@ -19,14 +20,15 @@
 โปรโตคอลบนสาย M1W ↔ ESP32 เขียนไว้ที่เดียว: หัวไฟล์
 [firmware/uart_mqtt_bridge/main/app_main.c](../uart_mqtt_bridge/main/app_main.c)
 
-## บนบอร์ดตอนนี้ (2026-12-21)
+## บนบอร์ดตอนนี้ (2026-12-22)
 
-`/flash` = `boot.py` · `Face.py` · `ScanI2C.py` · `freq.conf` (ของเดิม ไม่แตะ) + `link.py` · `relay.py` · `main.py` (ของเรา) + `main_factory.py` (= `main.py` เดิมที่ย้ายชื่อ)
+`/flash` = `boot.py` · `Face.py` · `ScanI2C.py` · `freq.conf` (ของเดิม ไม่แตะ) + `link.py` · `relay.py` · `evaluator.py` · `main.py` (ของเรา) · ยังไม่มี `model.json` (= ตัวประเมินปิด) + `main_factory.py` (= `main.py` เดิมที่ย้ายชื่อ)
 
 | ไฟล์บนบอร์ด | ขนาด | crc32 |
 |---|---:|---|
 | `link.py` | 8,633 | d199297d (รุ่นคิวส่งซ้ำ · W3 เดิม 7,708 · 72e2731b = commit 2d89954) |
-| `relay.py` | 13,688 | 48e1fe22 (รุ่นคิวส่งซ้ำ · W3 เดิม 6,429 · 4a9e08d6 = commit 2d89954) |
+| `relay.py` | 14,976 | b38c3bb4 (รุ่นเสียบตัวประเมิน M5 · ลง 2026-12-22 · รุ่นคิวส่งซ้ำ 13,688 · 48e1fe22) |
+| `evaluator.py` | 17,417 | 678f7333 (M5 · ลง 2026-12-22) |
 | `main.py` | 2,723 | 95cc50c7 |
 | `main_factory.py` | 743 | 0213b201 (= `factory_backup/main.py`) |
 

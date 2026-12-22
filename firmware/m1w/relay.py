@@ -1,7 +1,7 @@
 # relay.py — M3 / W3: M1W รับข้อมูลบอร์ดเขียว แล้วส่งต่อขึ้น ThingsBoard ผ่าน ESP32 bridge
 #
 # เส้นทาง: บอร์ดเขียว ─ESP-NOW→ bridge ─"SENS {...}"→ M1W (ไฟล์นี้) ─{...}→ bridge ─MQTT→ ThingsBoard
-# ตอนนี้ M1W แค่ตรวจและส่งต่อ · ตัวประเมิน (M5 · z-score + โหวต + ด่าน k ใน m) จะมาแทรกที่ evaluate()
+# ตัวประเมิน (M5 · evaluator.py) แทรกที่ evaluate() · ไม่มี /flash/model.json = ปิด ส่งต่ออย่างเดียวเหมือนเดิม
 #
 # รัน (จาก test_scripts/m1w · ไม่เขียน /flash):
 #   python -I m1w_run.py COM5 ../../firmware/m1w/link.py ../../firmware/m1w/relay.py --call "run(100)" --until W3_SUMMARY --timeout 130
@@ -26,7 +26,7 @@
 #
 # 🚨 โควตา ThingsBoard Free 1M data points/เดือน
 #   payload บอร์ดเขียว 8 คีย์ทุก 30 s ≈ 0.69M/เดือน ถ้าเปิดทั้งเดือน · ถ้าแนบสถานะ M1W ทุกข้อความ → เกิน
-#   → แนบสถานะทุก STATUS_EVERY ข้อความ หรือเมื่อตัวนับปัญหาเปลี่ยน (7 คีย์ × 288 × 30 ≈ 60k/เดือน)
+#   → แนบสถานะทุก STATUS_EVERY ข้อความ หรือเมื่อตัวนับปัญหาเปลี่ยน (9 คีย์ × 288 × 30 ≈ 78k/เดือน · รวม m1w_model + m1w_eval_err)
 
 import time
 import ujson
@@ -35,6 +35,10 @@ try:
     from link import Link, esp8285_off   # ตอนอยู่ใน /flash
 except ImportError:
     pass   # ตอนวางผ่าน REPL — m1w_run.py วาง link.py ไว้ก่อนแล้ว
+try:
+    import evaluator
+except ImportError:
+    evaluator = None   # ยังไม่ได้ลง evaluator.py → ส่งต่ออย่างเดียว
 
 STATUS_EVERY = 10     # ข้อความ · 10 × 30 s = แนบสถานะทุก 5 นาที
 OUTBOX_MAX = 240      # 240 × 30 s = 2 ชม. · ~200 B/ข้อความ ≈ 48 kB (heap ว่าง ~500 kB · ⬜ วัดบนบอร์ดจริง)
@@ -48,11 +52,13 @@ _ticks_add = getattr(time, 'ticks_add', None) or (lambda a, b: a + b)
 
 
 class Relay:
-    def __init__(self, link):
+    def __init__(self, link, ev=None):
         self.l = link
+        self.ev = ev           # evaluator.Evaluator หรือ None (ปิด)
         self.last_seq = None
         self.rx = self.bad = self.miss = self.dup = self.restart = 0
         self.fwd = self.fwd_ok = 0
+        self.eval_err = 0
         self.late = 0          # ส่งสำเร็จทั้งที่อยู่ในคิวตอน bridge ตอบว่าส่งไม่ได้ (= กู้คืนได้ · โค้ดเดิมจะหาย)
         self.lost = 0          # ทิ้งจากคิว (เต็ม / bridge ปฏิเสธ) + คิว SENS ของ link ล้น
         self.outbox = []       # [seq, ts, json ของ values, ต้องรอ (0/1)]
@@ -75,16 +81,23 @@ class Relay:
         self.last_seq = s
         return True
 
-    def evaluate(self, values):
-        # ⬜ M5: ตัวประเมินจะอยู่ตรงนี้ (คืน dict ของผลเช่น verdict / score ให้แนบไปด้วย)
-        # ตอนนี้ยังไม่ประเมิน เพราะ MPU6050 บนบอร์ดเขียวใช้ตั้งเกณฑ์จริงไม่ได้ (ต้องรอ ADXL345)
-        return {}
+    def evaluate(self, values, seq_break=False):
+        # คืน dict ที่จะแนบไปกับข้อความ (verdict / score / ...) · ไม่มีโมเดล = {} (ไม่เพิ่มคีย์ ไม่กินโควตา)
+        # 🚨 ตัวประเมินพังต้องไม่ทำให้ข้อมูลหยุดไหล → จับ exception แล้วตอบ indeterminate + นับ m1w_eval_err
+        if self.ev is None:
+            return {}
+        try:
+            return self.ev.evaluate(values, seq_break)
+        except Exception as e:
+            self.eval_err += 1
+            print('eval error', e)
+            return {'verdict': 'indeterminate', 'severity': 'warn', 'caveat': 'evaluator_error'}
 
     def _lost_total(self):
         return self.lost + self.l.n_sens_drop
 
     def _sig(self):
-        return (self.bad, self.miss, self.dup, self.restart, self._lost_total())
+        return (self.bad, self.miss, self.dup, self.restart, self._lost_total(), self.eval_err)
 
     def _status_due(self):
         return self._since_status >= STATUS_EVERY or self._sig() != self._sent_sig
@@ -92,7 +105,8 @@ class Relay:
     def _status(self):
         return {'m1w_rx': self.rx, 'm1w_bad': self.bad, 'm1w_miss': self.miss,
                 'm1w_dup': self.dup, 'm1w_restart': self.restart,
-                'm1w_late': self.late, 'm1w_lost': self._lost_total()}
+                'm1w_late': self.late, 'm1w_lost': self._lost_total(),
+                'm1w_model': self.ev.version() if self.ev else 'none', 'm1w_eval_err': self.eval_err}
 
     def handle(self, payload):
         # payload = bytes ของ JSON หลัง "SENS " · ตรวจแล้วเข้าคิว · คืน True เมื่อเข้าคิว (ยังไม่ได้ส่ง)
@@ -116,15 +130,17 @@ class Relay:
             self.bad += 1
             print('bad seq', repr(s))
             return False
+        before = (self.miss, self.restart)
         if not self._check_seq(s):
-            print('dup seq', s)
+            print('dup seq', s)   # หน้าต่างซ้ำไม่ถึงตัวประเมิน → ไม่โหวตซ้ำในด่าน k ใน m
             return False
+        seq_break = (self.miss, self.restart) != before   # หน้าต่างหาย / บอร์ดรีเซ็ต → ด่านต้องล้าง
         # ts = ตอนบอร์ดเขียววัด (ถ้ามันมีเวลาแล้ว) ไม่ใช่ตอน M1W ส่ง · ไม่มี → เวลาของ M1W ตอนรับ (0 = ยังไม่รู้)
         ts = obj.get('ts') if 'values' in obj else None
         if not ts:
             ts = self.l.now_ms()
         out = dict(values)
-        out.update(self.evaluate(values))
+        out.update(self.evaluate(values, seq_break))
         self.outbox.append([values.get('seq'), ts, ujson.dumps(out), 0])
         if len(self.outbox) > OUTBOX_MAX:
             old = self.outbox.pop(0)
@@ -190,7 +206,10 @@ def run(secs=None):
     l = Link()
     print('ping', l.ping())
     print('time', l.sync_time())
-    r = Relay(l)
+    # ไม่มีไฟล์ = ปิด · ไฟล์เสีย = Invalid (ตอบ indeterminate/model_invalid ทุกหน้าต่าง แต่ข้อมูลยังไหล)
+    ev = evaluator.open_model() if evaluator is not None else None
+    print('model', ev.version() if ev else 'none')
+    r = Relay(l, ev)
     t0 = time.ticks_ms()
     while secs is None or time.ticks_diff(time.ticks_ms(), t0) < secs * 1000:
         for p in l.pop_sens():
