@@ -187,7 +187,7 @@ rule chain **ไม่ตัดสิน** ให้แปลง `verdict` จ�
 · ตั้ง device inactivity ให้ "ข้อมูลหยุดมา" เป็น alarm แยก ไม่ใช่ปล่อยให้ดูเหมือนปกติ · ส่งการแจ้งเตือนต่อ
 · ห้ามตั้งเกณฑ์บน feature ดิบ · ชั้นแนวโน้มอยู่นอก rule chain
 ✅ **inactivity alarm ทำแล้ว 2026-12-22** rule chain ของเรา **"PdM alarms"** (message type switch → Inactivity Event → create alarm · Activity Event → clear alarm · type `Inactivity Timeout` · Major)
-ต่อจาก Message Type Switch ของ Root ด้วยเส้น Activity Event / Inactivity Event (Post telemetry → Save Timeseries ไม่ถูกแตะ · Root ฉบับก่อนแก้สำรองไว้ที่ `thingsboard/rule_chains/root_rule_chain_original.json`) · `inactivityTimeout` = 180000 (ms · server attribute ของ `fan01-test`)
+ต่อจาก Message Type Switch ของ Root ด้วยเส้น Activity Event / Inactivity Event (Post telemetry → Save Timeseries ไม่ถูกแตะ · Root ฉบับก่อนแก้สำรองไว้ที่ `thingsboard/rule_chains/root_rule_chain_original.json` · PdM alarms + แดชบอร์ด export ไว้ใน `thingsboard/` แล้ว 13:25) · `inactivityTimeout` = 180000 (ms · server attribute ของ `fan01-test`)
 · **ทดสอบ A (ปิด hotspot 09:04 → เปิด 09:08):** alarm ขึ้น **09:07:31** (≈ 3 นาทีหลังข้อความสุดท้าย = timeout + รอบตรวจของ ThingsBoard) · clear เอง **09:08:23** (ขึ้นค้าง 52 s) · ครั้งเดียว
 · 🚨 **Alarm list ค่าเริ่มต้น Filter: Active → alarm ที่ clear แล้วหายจากรายการเหมือนไม่เคยเกิด** (ประวัติยังอยู่ ติ๊ก Cleared ถึงเห็น) → widget รายการ alarm บนแดชบอร์ดต้องโชว์ Cleared ด้วย ไม่งั้นเน็ตหลุดตอนกลางคืนไม่มีใครรู้
 · ✅ **ทดสอบ B (ถอดบอร์ดเขียวอย่างเดียว · M1W + bridge ทำงานต่อ · รอ ≥ 5 นาที): alarm ไม่ขึ้น · State ยัง Active** ตามที่คาด
@@ -196,7 +196,7 @@ rule chain **ไม่ตัดสิน** ให้แปลง `verdict` จ�
   · เฟิร์มแวร์ bridge `GATEWAY_MODE 1` (`config.h`) · `route.c` แยกคีย์ `m1w_*` → device ตัวเอง · ที่เหลือ → `v1/gateway/telemetry` `{"fan01":[{"ts":…,"values":{…}}]}` · ไม่ต้องแก้ M1W
     ทดสอบบนโน้ตบุ๊ก `test_scripts/esp32_bridge/route_selftest.c` 21/21 + แกล้งพัง 3 แบบจับได้ · flash แล้ว · `fan01` ถูกสร้างเองตอนข้อความแรก · `inactivityTimeout` = 180000 ทั้งสองตัว
     · คีย์ใหม่ `bridge_sent` = จำนวน publish จริง → เทียบกับ `bridge_acked` แทน `bridge_pub` (หนึ่งบรรทัด = 2 publish)
-  · ✅ **ทดสอบ B ซ้ำ (ถอดบอร์ดเขียว 10:06): alarm ของ `fan01` ขึ้น 10:09:31 · `bridge-01` ไม่มี alarm** · ครั้งเดียว · ⬜ เวลา clear ตอนเสียบกลับ (สายบอร์ดเขียวถูกยืมไป)
+  · ✅ **ทดสอบ B ซ้ำ (ถอดบอร์ดเขียว 10:06): alarm ของ `fan01` ขึ้น 10:09:31 · `bridge-01` ไม่มี alarm** · ครั้งเดียว · ✅ **clear เอง 11:20:33** (Start 10:09:31 + Duration 1 h 11 m 2 s · เสียบบอร์ดเขียวกลับ 11:19 จดเป็นนาที = ช้ากว่าเสียบ 33–93 s · Cleared Unacknowledged) · ⬜ แยกไม่ได้ว่าเวลาหมดไปกับบูต+หาช่อง ESP-NOW หรือรอบส่ง 30 s แรก (ดู `ts` ของ `seq` ตัวแรกหลังเสียบ)
     → **alarm สองตัวบอกได้ว่าเสียตรงไหน:** `bridge-01` = เน็ต/bridge หาย · `fan01` อย่างเดียว = เซ็นเซอร์/บอร์ดเขียว/M1W ไม่ส่ง (⬜ ยังแยก M1W ค้างออกจากบอร์ดเขียวดับไม่ได้ · `m1w_*` อยู่กับ `bridge-01` ใช้ดูไขว้ได้)
   · ✅ แก้ alias ของกราฟ vibration / การ์ด `seq` บนแดชบอร์ดให้ชี้ `fan01` แล้ว (ผู้ใช้แจ้ง 2026-12-22)
   inactivity ของ `fan01` = ข้อมูลการสั่นหยุด · ของ `bridge-01` = เน็ต/bridge หาย
@@ -430,7 +430,7 @@ edge-pdm/
 ├── experiments/             ← บันทึกผลการทดลองแต่ละครั้ง
 ├── reports/                 ← กราฟและตารางสำหรับรายงาน
 ├── firmware/                ← โค้ดที่รันบนบอร์ด (ESP-IDF ของ ESP32 · MaixPy ของ M1W)
-├── thingsboard/             ← ค่าตั้งที่ export จาก ThingsBoard (Root ฉบับก่อนแก้ ไว้กู้กลับ) · ดู README ข้างใน
+├── thingsboard/             ← ค่าตั้งที่ export จาก ThingsBoard (Root ฉบับก่อนแก้ · PdM alarms · แดชบอร์ด) · ดู README ข้างใน
 ├── test_scripts/            ← สคริปต์ทดสอบฮาร์ดแวร์บนโต๊ะ ต้องมีคนต่อสาย+ดูผล (ไม่ใช่ unit test) · ดู README ข้างใน
 └── docs/                    ← เอกสารโปรเจกต์
 ```
