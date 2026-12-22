@@ -53,12 +53,14 @@ cd test_scripts/m1w
 | ไฟล์ | ขั้น | ทำอะไร | ต่อสาย | เขียนอะไรลงบอร์ดไหม |
 |---|---|---|---|---|
 | [thingsboard/tb_send_fake.py](thingsboard/tb_send_fake.py) | 0 | โน้ตบุ๊กส่งค่าปลอมเข้า ThingsBoard ตรงๆ · ตรวจ device · token · dashboard ก่อนมีฮาร์ดแวร์ | ไม่ต้อง | ❌ (ค่าขึ้น ThingsBoard) |
+| [thingsboard/tb_gateway_probe.py](thingsboard/tb_gateway_probe.py) | — | โน้ตบุ๊กแกล้งเป็น gateway (device ทดลองที่ติ๊ก Is gateway · token `TB_GW_TOKEN`) · ทดลองว่า activity ของ device ลูกแยกจาก keepalive ของ gateway ไหม · ✅ แยกจริง (2026-12-22) | ไม่ต้อง | ❌ (ค่าขึ้น ThingsBoard) |
 | [m1w/maix_probe.py](m1w/maix_probe.py) | M0 | ขั้นแรกเสมอ: หา REPL · เวอร์ชัน MaixPy · ไฟล์ใน `/flash` | USB อย่างเดียว | ❌ |
 | [m1w/maix_cmds.py](m1w/maix_cmds.py) + [m1w/maix-cmds/](m1w/maix-cmds/) | M0 · M1 | ส่งคำสั่งจากไฟล์ทีละบรรทัดเข้า REPL | USB อย่างเดียว | ❌ (ดูหมายเหตุไฟล์ 03) |
 | [m1w/listen_io6.py](m1w/listen_io6.py) | M1 | แอบฟัง TX ของ 8285 ด้วย CP210x · หาว่าขาไหนคือ IO6 | CP210x RXD → ขาที่สงสัย · GND | ❌ |
 | [m1w/listen_boot.py](m1w/listen_boot.py) | M1 | ฟังข้อความบูตของชิป ESP ระหว่างถอดเสียบไฟเอง · บอก boot mode | CP210x RXD → TX ของชิป · GND | ❌ |
 | [esp32_bridge/esp32_log.py](esp32_bridge/esp32_log.py) | — | รีเซ็ต ESP32 แล้วอ่าน log บูต กรองบรรทัดเน็ต/MQTT | USB ของ ESP32 | ❌ |
 | [esp32_bridge/send_lines.py](esp32_bridge/send_lines.py) | E1 | โน้ตบุ๊กแกล้งเป็น M1W ส่ง JSON เข้า ESP32 bridge · `--bad` ส่งบรรทัดเสียปน | CP210x TXD → GPIO16 · RXD ← GPIO17 · GND | ❌ (ค่าขึ้น ThingsBoard) |
+| [esp32_bridge/route_selftest.c](esp32_bridge/route_selftest.c) | — | ทดสอบ `route.c` ของ bridge (แยก `m1w_*` ไป gateway · ที่เหลือไป `fan01`) บนโน้ตบุ๊ก · `clang -std=c11 -Wall -Wextra -o <scratch>/route_selftest.exe route_selftest.c` · 21/21 · ทดสอบสองทางแล้ว (แกล้งพัง 3 แบบ จับได้ทั้งหมด) | ไม่ต้อง | ❌ |
 | [m1w/e2_m1w_uart.py](m1w/e2_m1w_uart.py) | E2 | M1W ส่ง/รับ UART1 บน IO9/IO10 · โน้ตบุ๊กเป็นอีกฝั่ง | CP210x RXD → IO9 · GND (แล้วค่อยเพิ่ม TXD → IO10) | ❌ |
 | [m1w/e3_m1w_bridge.py](m1w/e3_m1w_bridge.py) | E3 | โค้ดบน M1W (ฝังเป็นสตริงในสคริปต์) ส่ง JSON เข้า ESP32 → ThingsBoard · ตัวที่ใช้ตอน E3 ผ่าน | M1W IO9 → ESP32 GPIO16 · IO10 ← GPIO17 · GND | ❌ (ค่าขึ้น ThingsBoard) |
 | [m1w/m1w_run.py](m1w/m1w_run.py) + [m1w/send_fake.py](m1w/send_fake.py) | M2 | วาง [firmware/m1w/link.py](../firmware/m1w/link.py) + `send_fake.py` เข้า REPL (paste mode) แล้วเรียก `run()` · จะแทน `e3_m1w_bridge.py` เมื่อรันผ่านบนบอร์ดแล้ว ⬜ | เหมือน E3 | ❌ ไม่ลง /flash · หายเมื่อรีเซ็ต |

@@ -6,14 +6,17 @@
 // โปรโตคอลบนสาย (UART2 · 115200 8N1 · ทุกบรรทัดจบด้วย '\n' · '\r' ถูกข้าม)
 //   M1W → ESP32
 //     {...}          JSON object หนึ่งก้อน = telemetry หนึ่งชุด
-//                    - ไม่มีคีย์ "ts"  → ส่งเป็น {"ts":<เวลาที่ ESP32 รับบรรทัดนี้>,"values":{...}}
-//                                       (ถ้ายังไม่ sync NTP ส่งตามเดิม ThingsBoard ประทับเวลาตอนรับแทน)
-//                    - มีคีย์ "ts"     → ส่งตามเดิม ผู้ส่งต้องใช้รูป {"ts":ms,"values":{...}} เอง
+//                    - ไม่มีคีย์ "ts"  → ใส่ {"ts":<เวลาที่ ESP32 รับบรรทัดนี้>,"values":{...}}
+//                                       (ถ้ายังไม่ sync NTP ไม่ใส่ ThingsBoard ประทับเวลาตอนรับแทน)
+//                    - มีคีย์ "ts"     → ผู้ส่งต้องใช้รูป {"ts":ms,"values":{...}} เอง
+//                    GATEWAY_MODE 1 (config.h): แยกคีย์ก่อนส่ง — OWN_KEY_PREFIX ("m1w_") → device ตัวเอง (bridge-01)
+//                                    ที่เหลือ → v1/gateway/telemetry {"fan01":[{"ts":..,"values":{..}}]} (route.c)
+//                    GATEWAY_MODE 0: ทั้งบรรทัดเข้า v1/devices/me/telemetry ตามเดิม
 //     TIME?          ขอเวลาจริง
 //     PING           ทดสอบสาย
 //   ESP32 → M1W
 //     OK <n>         ส่งเข้าคิว MQTT แล้ว · n = ลำดับบรรทัดที่รับได้ทั้งหมด
-//     ERR <เหตุผล>   json:<ชนิด> · long · partial · offline · ไม่มีอะไรขึ้น ThingsBoard
+//     ERR <เหตุผล>   json:<ชนิด> (line_check หรือ route: shape · empty · too_many_keys · no_room) · long · partial · offline
 //     TIME <ms>      เวลาจริง UTC (ตอบ TIME? และส่งเองทุก TIME_PUSH_PERIOD_S)
 //     PONG
 //     READY          บูตเสร็จ + ลองต่อเน็ตแล้ว (ต่อได้หรือไม่ ดู OK / ERR offline ของบรรทัดถัดไป)
@@ -21,7 +24,8 @@
 //                    json = payload ของบอร์ดเขียวตามเดิม ({...} หรือ {"ts":ms,"values":{...}}) ผ่าน line_check แล้ว
 //                    ⚠️ ไม่มีคำตอบกลับ (M1W ไม่ต้องตอบ OK) · ข้อความเดียวกันอาจมาซ้ำ ตรวจด้วย "seq"
 //
-// ⚠️ "OK" = เข้าคิว MQTT แล้ว ยังไม่ใช่ broker ตอบรับ · ดู acked เทียบ pub ในสถานะ (บทเรียน QoS 1 ใน CLAUDE.md)
+// ⚠️ "OK" = เข้าคิว MQTT แล้ว ยังไม่ใช่ broker ตอบรับ · ดู bridge_acked เทียบ bridge_sent ในสถานะ (บทเรียน QoS 1 ใน CLAUDE.md)
+//    bridge_pub = จำนวนบรรทัดที่ตอบ OK · bridge_sent = จำนวน publish (โหมด gateway หนึ่งบรรทัด = 1–2 publish + สถานะเอง)
 // ⚠️ ตอนไม่มีเน็ต บรรทัดถูกทิ้ง (ERR offline) ไม่ได้เก็บไว้ส่งทีหลัง · ⬜ ถ้าต้องการต้องทำคิวเอง
 #include <stdarg.h>
 #include <stdio.h>
@@ -37,6 +41,7 @@
 #include "line_check.h"
 #include "net.h"
 #include "espnow_rx.h"
+#include "route.h"
 
 static const char *TAG = "bridge";
 
@@ -95,12 +100,45 @@ static void handle_line(char *line, size_t len)
         return;
     }
 
+#if GATEWAY_MODE
+    // แยกคีย์: ข้อมูลการสั่น → device ลูก · OWN_KEY_PREFIX → gateway เอง (route.h)
+    static char child[LINK_LINE_MAX + 2], own[LINK_LINE_MAX + 2];
+    static char payload[LINK_LINE_MAX + 96];
+    size_t cl, ol;
+    int64_t ts;
+    route_result_t rr = route_split(line, len, OWN_KEY_PREFIX, child, sizeof child, &cl,
+                                    own, sizeof own, &ol, &ts);
+    (void)has_ts;
+    if (rr != ROUTE_OK) {
+        s_err++;
+        reply("ERR json:%s", route_result_str(rr));
+        ESP_LOGW(TAG, "rx #%" PRIu32 " rejected (route %s): %.80s", s_rx, route_result_str(rr), line);
+        return;
+    }
+    if (!ts) ts = net_time_ms();   // ไม่มีเวลามาจาก M1W → เวลาที่ bridge รับ (0 = ยังไม่ sync → ThingsBoard ประทับเอง)
+
+    // ส่งทั้งสองส่วนหรือไม่ส่งเลย: เช็คก่อนว่าต่ออยู่ · ถ้าส่วนหนึ่งเข้าคิวแล้วอีกส่วนไม่เข้า (หลุดกลางทาง)
+    // ตอบ ERR offline ให้ M1W ส่งซ้ำทั้งบรรทัด · ส่วนที่ซ้ำมี ts + คีย์เดิม = ThingsBoard เขียนทับค่าเดิม
+    bool ok = net_ready();
+    if (ok && cl) {
+        if (ts) snprintf(payload, sizeof payload, "{\"" CHILD_DEVICE "\":[{\"ts\":%" PRId64 ",\"values\":%s}]}", ts, child);
+        else    snprintf(payload, sizeof payload, "{\"" CHILD_DEVICE "\":[%s]}", child);
+        ok = net_publish("v1/gateway/telemetry", payload);
+    }
+    if (ok && ol) {
+        if (ts) snprintf(payload, sizeof payload, "{\"ts\":%" PRId64 ",\"values\":%s}", ts, own);
+        else    snprintf(payload, sizeof payload, "%s", own);
+        ok = net_publish_telemetry(payload);
+    }
+    if (ok) {
+#else
     static char payload[LINK_LINE_MAX + 48];
     int64_t ts = has_ts ? 0 : net_time_ms();
     if (ts) snprintf(payload, sizeof payload, "{\"ts\":%" PRId64 ",\"values\":%s}", ts, line);
     else    snprintf(payload, sizeof payload, "%s", line);
 
     if (net_publish_telemetry(payload)) {
+#endif
         s_pub++;
         reply("OK %" PRIu32, s_rx);
         ESP_LOGI(TAG, "rx #%" PRIu32 " -> pub (sent %" PRIu32 " acked %" PRIu32 "): %.100s",
@@ -118,8 +156,8 @@ static void publish_status(int64_t now_us)
     int n = snprintf(vals, sizeof vals,
              "{\"bridge_rx\":%" PRIu32 ",\"bridge_pub\":%" PRIu32 ",\"bridge_acked\":%" PRIu32
              ",\"bridge_err\":%" PRIu32 ",\"bridge_drop\":%" PRIu32 ",\"bridge_up_s\":%" PRId64
-             ",\"bridge_rssi\":%d",
-             s_rx, s_pub, net_acked(), s_err, s_drop, now_us / 1000000, net_rssi());
+             ",\"bridge_rssi\":%d,\"bridge_sent\":%" PRIu32,
+             s_rx, s_pub, net_acked(), s_err, s_drop, now_us / 1000000, net_rssi(), net_sent());
 #if ESPNOW_ENABLE
     // +3 คีย์ × 288 ครั้ง/วัน × 30 ≈ 26k/เดือน
     n += snprintf(vals + n, sizeof vals - n,

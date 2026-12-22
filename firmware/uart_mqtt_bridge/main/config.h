@@ -16,8 +16,18 @@
 // ส่งเวลาจริงให้ M1W (ไม่มี RTC) เป็นบรรทัด "TIME <epoch_ms>" ทุกกี่วินาที · 0 = ไม่ส่งเอง
 #define TIME_PUSH_PERIOD_S  60
 
+// โหมด gateway ของ ThingsBoard (ทดลองแล้ว 2026-12-22 · CLAUDE.md หัวข้อ 2 ThingsBoard)
+//   1 = token ใน secrets.h ต้องเป็นของ device ที่ติ๊ก "Is gateway" (bridge-01)
+//       ข้อมูลการสั่น → v1/gateway/telemetry ในชื่อ CHILD_DEVICE · คีย์ขึ้นต้น OWN_KEY_PREFIX + สถานะ bridge → device ตัวเอง
+//       → inactivity ของ CHILD_DEVICE = ข้อมูลการสั่นหยุดมา (keepalive ของ bridge ไม่นับให้ลูก)
+//   0 = ทุกอย่างเข้า v1/devices/me/telemetry ตามเดิม (device ธรรมดา)
+// 🚨 ชื่อลูกพิมพ์ผิด = ThingsBoard สร้าง device ใหม่ให้เงียบๆ ข้อมูลไม่ขึ้นแดชบอร์ด (และกินโควตา 5 device)
+#define GATEWAY_MODE    1
+#define CHILD_DEVICE    "fan01"
+#define OWN_KEY_PREFIX  "m1w_"   // สถานะของ M1W ที่ relay.py แนบมากับข้อมูลการสั่น → อยู่กับ gateway
+
 // สถานะของตัวส่งต่อเองขึ้น ThingsBoard ทุกกี่วินาที (กินโควตา 1M data points/เดือน → อย่าถี่)
-// 7 คีย์ × 288 ครั้ง/วัน × 30 ≈ 60k/เดือน
+// 8 คีย์ × 288 ครั้ง/วัน × 30 ≈ 69k/เดือน (+ ESP-NOW 3 คีย์ ดู publish_status)
 #define STATUS_PERIOD_S     300
 
 // ESP-NOW จากบอร์ดเขียว (W1–W3 · docs/poc-integration-plan.md)

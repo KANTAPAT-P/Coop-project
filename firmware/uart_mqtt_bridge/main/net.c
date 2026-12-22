@@ -127,13 +127,18 @@ int net_rssi(void)
     return esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
 }
 
-bool net_publish_telemetry(const char *json)
+bool net_publish(const char *topic, const char *json)
 {
     if (!net_ready()) return false;
-    int id = esp_mqtt_client_publish(s_mqtt, TB_TOPIC, json, 0, 1, 0);   // QoS 1
+    int id = esp_mqtt_client_publish(s_mqtt, topic, json, 0, 1, 0);   // QoS 1
     if (id < 0) return false;
     s_sent++;
     return true;
+}
+
+bool net_publish_telemetry(const char *json)
+{
+    return net_publish(TB_TOPIC, json);
 }
 
 int64_t net_time_ms(void)
