@@ -5,7 +5,8 @@
 | ไฟล์ | คืออะไร |
 |---|---|
 | [rule_chains/root_rule_chain_original.json](rule_chains/root_rule_chain_original.json) | **Root Rule Chain ก่อนแก้** (export 2026-12-22 08:34 · ก่อนต่อโหนด "PdM alarms") · ไว้กู้กลับถ้า Root พัง |
-| [rule_chains/pdm_alarms.json](rule_chains/pdm_alarms.json) | rule chain **"PdM alarms"** (export 2026-12-22 13:25) · message type switch → Inactivity Event → create alarm `Inactivity Timeout` (Major) · Activity Event → clear alarm |
+| [rule_chains/root_rule_chain.json](rule_chains/root_rule_chain.json) | **Root ตัวที่ใช้อยู่** (export 2026-12-22 15:28) · Message Type Switch → PdM alarms ด้วย Activity Event / Inactivity Event / Post telemetry · Post telemetry → Save Timeseries ยังอยู่ |
+| [rule_chains/pdm_alarms.json](rule_chains/pdm_alarms.json) | rule chain **"PdM alarms"** (export 2026-12-22 15:28 · 7 โหนด) · Inactivity Event → create `Inactivity Timeout` (Major) · Activity Event → clear · **Post telemetry → check fields presence `verdict` → switch `return [msg.verdict];` → `unknown_anomaly` = create `Vibration anomaly` (Critical · details `max_score` `last_score` `last_worst`) · `normal` = clear** · `indeterminate` / ไม่มี verdict = ไม่ทำอะไร |
 | [dashboards/fan01-test_dashboard.json](dashboards/fan01-test_dashboard.json) | แดชบอร์ด PoC (export 2026-12-22 13:33 · ชื่อในเว็บยังเป็น "fan01-test Dashboard") · 7 widget · alias `fan01` + `bridge-01` · ตารางสถานะแยกตาม device (`fs_hz` `fifo_ovf` `dup` อยู่ที่ `fan01` · ถ้าผูกกับ `bridge-01` จะเห็นค่าค้างจากก่อนแยก gateway ไม่มีอะไรเตือน) |
 
 ## กู้ Root กลับ

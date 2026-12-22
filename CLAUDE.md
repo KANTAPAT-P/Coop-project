@@ -2134,7 +2134,17 @@ M1W = โมดูล **Kendryte K210** (RISC-V 64 บิต 2 คอร์ · �
 - ✅ **รันบน MaixPy จริงผ่าน REPL (`eval_board_check.py` · ไม่เขียน /flash) 13/13 ตรงกับบนโน้ตบุ๊ก** · **0.49 ms/หน้าต่าง (3 ตัวชี้วัด) · 1.8 ms (24 ตัว)** = 0.14% ของหน้าต่าง 1.28 s ของ ADXL345 (เฉลี่ย 500 รอบ · ครั้งเดียว)
   · ขยะ ~710 B/หน้าต่าง (GC เก็บได้) · heap ว่าง 498k → 456k หลังวางโค้ด · ✅ **ลง /flash แล้ว 2026-12-22** (ไม่มี `model.json` = ปิด · เสียบไฟแล้ว `fan01` ขึ้นทุก 30 s เหมือนเดิม · `bridge-01` ได้ `m1w_model` = none · `m1w_eval_err` = 0 เวลา 14:45:03) · ✅ syntax ผ่าน MicroPython ของ MaixPy v0.5.0
   · 🚨 `m1w_run.py` ตัดสินว่าวางไม่ผ่านจากคำว่า "Traceback" ในข้อความที่ REPL ทวนกลับ → **คำนี้ในคอมเมนต์ของไฟล์ที่วางก็ทำให้เตือนผิด** (เสียไปหนึ่งรอบ + K210 ค้างหนึ่งครั้งระหว่างรันซ้ำ)
-- ⬜ ถัดไป: rule chain แปลง `verdict` เป็น alarm (`unknown_anomaly` → create · `normal` → clear · `indeterminate` นานๆ → alarm แยก) · ⬜ ไม่มีคีย์ `verdict` นาน = ตัวประเมินไม่ทำงาน (inactivity จับไม่ได้เพราะ rms ยังมา)
+- ✅ **rule chain verdict → alarm ทำแล้ว 2026-12-22** (ใน "PdM alarms" · rule chain **แปลงคำ ไม่ตัดสิน** ไม่มีเกณฑ์ตัวเลข)
+  Root: เพิ่ม label `Post telemetry` ในเส้นเดิมที่ไป PdM alarms (เส้นไป Save Timeseries ไม่แตะ · `seq` ยังเดิน) →
+  check fields presence `verdict` (ไม่มี = หยุดเงียบๆ · ตอนนี้คือทุกข้อความเพราะยังไม่มีโมเดล) → switch `return [msg.verdict];` →
+  `unknown_anomaly` = create **`Vibration anomaly` Critical** (details `max_score` · `last_score` · `last_worst`) · `normal` = clear · ค่าอื่นไม่มีเส้น = ไม่ทำอะไร
+  · ✅ **ทดสอบด้วย verdict ปลอม** (`test_scripts/thingsboard/tb_verdict_probe.py` · device ทดลอง `verdict-test` · 8 ข้อความ ห่าง 20 s · ครั้งเดียว):
+    alarm ขึ้น **15:21:58** (ข้อความแรกที่เป็น unknown_anomaly) · clear **15:23:39** (ข้อความ normal) · indeterminate กับข้อความไม่มี verdict ไม่ clear ก่อนเวลา ✅
+    ✅ details = `max_score` **7.9** (ไม่ลดตามข้อความที่ 5) · `last_score` 6.1 · `last_worst` rms_y → alarm ที่เริ่ม 15:21:58 มี details ของข้อความ 4 และ 5 = **อัปเดตตัวเดิม ไม่สร้างใหม่**
+  · 🚨 label ของเส้นจาก switch ต้องสะกดตรงกับค่า verdict ทุกตัว (`Unknown_anomaly` = ข้อความถูกทิ้งเงียบๆ) · alarm type ของ create กับ clear ต้องตรงกัน
+  · ⚠️ clear เมื่อเจอ `normal` ครั้งแรก → ถ้าโหวตแกว่งรอบ k alarm จะขึ้นๆ ลงๆ ⬜ ดูกับพัดลมจริง
+  · ⬜ `indeterminate` ต่อเนื่องนาน → alarm แยก (ยังไม่ทำ เพราะหน้าต่างแรกหลังบูตเป็น indeterminate ปกติ) · ⬜ ไม่มีคีย์ `verdict` นาน = ตัวประเมินไม่ทำงาน (inactivity จับไม่ได้เพราะ rms ยังมา)
+  · export แล้ว: `thingsboard/rule_chains/pdm_alarms.json` (7 โหนด) + `root_rule_chain.json` (ตัวที่ใช้อยู่)
 
 **เฟิร์มแวร์ขั้น 1 (`firmware/poc_mpu6050/` · ESP-IDF v6.1 · เลือกแทน Arduino เพราะคุม FIFO / I2C / WiFi ได้ละเอียด และเป็นฐานเดียวกับเฟิร์มแวร์ ADXL345 ตัวจริง)**
 - ไม่มีผังบอร์ดเขียว → `config.h` ตั้งขา I2C เป็น `-1` = **สแกนหาขาเอง** (ลองทุกคู่จาก GPIO ที่ปลอดภัย · ไม่แตะ 0/2/12 strapping · 1/3 UART0 · 6–11 แฟลช · 34–39 input-only)

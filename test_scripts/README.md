@@ -53,6 +53,7 @@ cd test_scripts/m1w
 | ไฟล์ | ขั้น | ทำอะไร | ต่อสาย | เขียนอะไรลงบอร์ดไหม |
 |---|---|---|---|---|
 | [thingsboard/tb_send_fake.py](thingsboard/tb_send_fake.py) | 0 | โน้ตบุ๊กส่งค่าปลอมเข้า ThingsBoard ตรงๆ · ตรวจ device · token · dashboard ก่อนมีฮาร์ดแวร์ | ไม่ต้อง | ❌ (ค่าขึ้น ThingsBoard) |
+| [thingsboard/tb_verdict_probe.py](thingsboard/tb_verdict_probe.py) | M5 | ส่ง `verdict` ปลอม 8 ข้อความเข้า device ทดลอง `verdict-test` (token `TB_VERDICT_TOKEN`) · ทดสอบ rule chain verdict → alarm: ขึ้น · อัปเดตตัวเดิม · indeterminate/ไม่มี verdict ไม่ clear · normal clear · ✅ 2026-12-22 | ไม่ต้อง | ❌ (ค่าขึ้น ThingsBoard) |
 | [thingsboard/tb_gateway_probe.py](thingsboard/tb_gateway_probe.py) | — | โน้ตบุ๊กแกล้งเป็น gateway (device ทดลองที่ติ๊ก Is gateway · token `TB_GW_TOKEN`) · ทดลองว่า activity ของ device ลูกแยกจาก keepalive ของ gateway ไหม · ✅ แยกจริง (2026-12-22) | ไม่ต้อง | ❌ (ค่าขึ้น ThingsBoard) |
 | [m1w/maix_probe.py](m1w/maix_probe.py) | M0 | ขั้นแรกเสมอ: หา REPL · เวอร์ชัน MaixPy · ไฟล์ใน `/flash` | USB อย่างเดียว | ❌ |
 | [m1w/maix_cmds.py](m1w/maix_cmds.py) + [m1w/maix-cmds/](m1w/maix-cmds/) | M0 · M1 | ส่งคำสั่งจากไฟล์ทีละบรรทัดเข้า REPL | USB อย่างเดียว | ❌ (ดูหมายเหตุไฟล์ 03) |
