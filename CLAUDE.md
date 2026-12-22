@@ -198,19 +198,23 @@ rule chain **ไม่ตัดสิน** ให้แปลง `verdict` จ�
     · คีย์ใหม่ `bridge_sent` = จำนวน publish จริง → เทียบกับ `bridge_acked` แทน `bridge_pub` (หนึ่งบรรทัด = 2 publish)
   · ✅ **ทดสอบ B ซ้ำ (ถอดบอร์ดเขียว 10:06): alarm ของ `fan01` ขึ้น 10:09:31 · `bridge-01` ไม่มี alarm** · ครั้งเดียว · ⬜ เวลา clear ตอนเสียบกลับ (สายบอร์ดเขียวถูกยืมไป)
     → **alarm สองตัวบอกได้ว่าเสียตรงไหน:** `bridge-01` = เน็ต/bridge หาย · `fan01` อย่างเดียว = เซ็นเซอร์/บอร์ดเขียว/M1W ไม่ส่ง (⬜ ยังแยก M1W ค้างออกจากบอร์ดเขียวดับไม่ได้ · `m1w_*` อยู่กับ `bridge-01` ใช้ดูไขว้ได้)
-  · ⬜ แก้ alias ของกราฟ vibration / การ์ด `seq` บนแดชบอร์ดให้ชี้ `fan01`
+  · ✅ แก้ alias ของกราฟ vibration / การ์ด `seq` บนแดชบอร์ดให้ชี้ `fan01` แล้ว (ผู้ใช้แจ้ง 2026-12-22)
   inactivity ของ `fan01` = ข้อมูลการสั่นหยุด · ของ `bridge-01` = เน็ต/bridge หาย
   · ✅ **ทดลองแล้ว 2026-12-22 ด้วย `test_scripts/thingsboard/tb_gateway_probe.py`** (เอกสารไม่ได้ระบุเรื่องนี้ · CE กับ Cloud เขียนเรื่อง keepalive ต่างกัน):
     gateway ทดลอง `gw-test` ส่งให้ลูก `gwtest-a` ถึง 09:40:55 (timeout 120 s) แล้วส่งแค่ค่าของตัวเองทุก 60 s + keepalive 30 s → 09:44 **`gwtest-a` Inactive · `gw-test` Active**
     = **activity ของลูกนับเฉพาะข้อความที่ส่งแทน ไม่นับ keepalive/ค่าของ gateway** · ครั้งเดียว · ไม่รู้วินาทีที่เปลี่ยน
   · ✅ **ส่ง `v1/gateway/telemetry` ถึงชื่อที่ยังไม่มี โดยไม่ connect ก่อน → สร้าง device ให้เอง** (`gwtest-b` · profile `default`)
     → 🚨 ชื่อลูกพิมพ์ผิด = device ใหม่เงียบๆ (ข้อมูลไม่ขึ้นแดชบอร์ด · กินโควตา 5 device) → ชื่อในเฟิร์มแวร์เป็นค่าคงที่ · ⬜ disconnect ทำให้ลูก inactive ทันทีไหม (ไม่ได้คำตอบ ลูก inactive ก่อนแล้ว)
+    · ✅ ตอนสร้างลูก ThingsBoard ใส่ relation **`Created` จาก `bridge-01` → `fan01`** (เห็นในแท็บ Relations ทั้งสองฝั่ง 2026-12-22) · ⬜ `lastConnectedGateway` ใน server attributes
+    · 🚨 relation เป็นแค่ร่องรอยว่าใครสร้าง **ไม่ได้ล็อกว่าลูกรับจาก gateway ตัวนี้เท่านั้น** → bridge สองตัวที่ตั้ง `CHILD_DEVICE` ซ้ำกัน (ก๊อปเฟิร์มแวร์แล้วลืมแก้) = ข้อมูลสองพัดลมปนใน device เดียว `seq` กระโดดไปมาเหมือนข้อความหาย ไม่มี error
+    · 💡 หลายลูก → alias แบบ Relations query (จาก `bridge-01` · From · `Created`) ได้ลูกทุกตัวเอง ⬜ ยังไม่ได้ลอง
 🚨 **อย่าแก้ Root Rule Chain จนโหนด save timeseries หลุด** ข้อมูลจะไม่ถูกเก็บและแดชบอร์ดว่างโดยไม่มี error
 → แยกเป็น rule chain ของเราแล้วต่อจาก Root · 🚨 **LINE Notify ปิดบริการไปแล้ว (31 มี.ค. 2025)** ถ้าจะส่งเข้า LINE ต้องใช้ Messaging API
 🚨 **dashboard (Line chart): แกน y ที่ Decimals = 0 บังคับขีดเป็นจำนวนเต็ม → แกนกลายเป็น 0–1 แม้ Min/Max เป็น Auto** ค่า rms ~0.003 g จึงแบนติดพื้น · แก้ที่ Appearance → Y axes → Decimals = 4 (ยืนยัน 2026-12-21) · legend "Avg" = ค่าสรุปในคำอธิบาย ไม่ใช่การเฉลี่ยข้อมูล · 🚨 กราฟเส้นลากเส้นตรงข้ามช่วงที่ไม่มีข้อมูล (เน็ตหาย 44 นาทีดูเหมือนเครื่องนิ่ง) → ใช้การ์ด `seq` + เวลาอัปเดตคู่กัน · 🚨 **การ์ด Value card ไม่ขยับเวลาเมื่อค่าเท่าเดิม** (`bridge_rssi` −48 ค้าง 12:47:04 ทั้งที่ Latest telemetry เป็น 13:27:04 = เก็บปกติ ปัญหาอยู่ที่ widget) → ใช้เวลาบนการ์ดบอกว่ายังทำงานได้เฉพาะ key ที่เปลี่ยนทุกครั้ง (`seq` · `bridge_up_s`) · ตัวนับสะสมใช้ Line type = Step · ⬜ ตรวจ Aggregation/limit ของ timewindow (6 ชม. = 720 จุด)
 
 🆕 **"Anomaly Score" / "Score Index" = ฟีเจอร์ anomaly detection ของ Trendz Analytics** (พี่เลี้ยงให้ไปหา 2026-12-16 · อ่านเอกสารทางการ · ⬜ ยังไม่ได้ลอง)
-- Trendz = ส่วนเสริมของ ThingsBoard · หน้า pricing (FAQ) บอกว่า **Cloud แผน Free มี Trendz Analytics** ⬜ ตรวจในบัญชีจริง
+- Trendz = ส่วนเสริมของ ThingsBoard · หน้า pricing (FAQ) บอกว่า **Cloud แผน Free มี Trendz Analytics** ✅ **เห็นในบัญชีจริง 2026-12-22** (เมนูซ้าย "Trendz analytics" ·
+  แผง Anomaly detection · Metric explorer · Calculation fields · Prediction models · Views · AI assistant · ยังว่างทั้งหมด) · ⬜ ยังไม่ได้สร้างโมเดล · ⬜ ผลที่เขียนกลับ (`_EAD_*`) นับโควตา data points ไหม
 - วิธี: **unsupervised clustering** (K-Means · DBSCAN · GMM) บน**ช่วงเวลา (segment) เช่น 6 ชม. / 1 วัน** ·
   เทียบแบบ feature-based (mean · std · slope) หรือ behavior-based (รูปร่าง) · เลือกหลาย field พร้อมกันได้
 - **Anomaly Score = ระยะจาก segment ถึงจุดศูนย์กลาง cluster ที่ใกล้ที่สุด** (ไม่ได้ตีกรอบ 0–100) ·
@@ -221,6 +225,27 @@ rule chain **ไม่ตัดสิน** ให้แปลง `verdict` จ�
 - 🚨 **"ใกล้ cluster ใดสักอัน" = กับดักเดียวกับขอบเขต 3 ระดับความเร็ว** (เบอร์ 1 ที่เสียจนเหมือนเบอร์ 2 → ปกติ)
 - 🚨 ต้องมี telemetry ใน ThingsBoard ก่อน → ชนโควตา Free (1M data points/เดือน) ถ้าส่ง feature ถี่
 - **ที่ทางในโปรเจกต์: ชั้นช้า/แนวโน้มบนคลาวด์ + โมเดลเปรียบเทียบในบันได** (เทียบกับ z ต่อระดับบน edge) ไม่ใช่ตัวตรวจจับ real-time
+- 🧪 **ลองครั้งแรก 2026-12-22 — Quick Scan บน `bridge-01` `rms_x/y/z`** (ประวัติ 16–22 ธ.ค. ≈ 3k จุด · บอร์ดเขียววางนิ่ง + เขย่าด้วยมือไม่กี่ครั้ง · One-time · Score Telemetry ปิด = ไม่กินโควตา)
+  - ค่าของ preset "Balanced": K-Means **k = 5** · Euclidean · segment 30 min **sliding 50%** · Behaviour based · AVG 14 จุดต่อ segment ·
+    **Score Threshold Percent 7** · **Min Anomaly Duration 30 min** (≈ ด่านยืนยันซ้ำของเรา) · Max Time Gap In Segment 2 h · Merge clusters
+  - ผล: **0 anomaly · Health 100%** · ⬜ ยังสรุปเรื่อง percentile ไม่ได้ (เกณฑ์ 7% แต่ได้ 0 → อาจโดน Min Anomaly Duration กรอง หรือ % ไม่ใช่ top-k ตรงๆ)
+  - 🚨 **centroid 3 จาก 5 ตัวมีรูปเป็นยอดแหลม = ช่วงที่เขย่าบอร์ด** → segment ที่แปลกได้ cluster ของตัวเอง จึงไม่ไกลจากศูนย์กลางใดเลย
+    = **กับดัก "ใกล้ cluster ใดสักอัน" ที่เกิดจริง** (k ใหญ่เทียบกับจำนวน segment) · ⬜ อนุมานจากกราฟ centroid (แกน x 45 จุด น่าจะเป็น 3 field × 15)
+  - 🚨 **Activity Heatmap ทาสีเขียว "Clean" ทุกวันตั้งแต่ 24 ก.ย.** ทั้งที่ข้อมูลเริ่ม 16 ธ.ค. → **ไม่มีข้อมูลแสดงเป็น "ปกติ"** (ทั้งที่ legend มีสี Not scanned) = เหตุผลที่เราแยก `indeterminate` ⬜ ยืนยันด้วย tooltip
+  - ⚠️ Max Time Gap 2 h > segment 30 min → segment ที่คร่อมช่วงเน็ตหายถูกนับเป็น segment ครบ · Min Segment Duration แสดง "450000 minute" (= 312 วัน) ⬜ น่าจะเป็น ms แสดงหน่วยผิด
+  - ⬜ Cluster Score Table ขึ้น 0 ทุกช่อง (นับเฉพาะ segment ที่ผิดปกติ?)
+  - 🧪 **แปรสองค่าแบบ 2×2 บนข้อมูลชุดเดิม** (One-time ทุกรอบ · ค่าอื่นเท่า Balanced)
+    | | Min Anomaly Duration 30 min | 1 min |
+    |---|---:|---:|
+    | k = 5 | 0 | 0 |
+    | k = 2 | 0 | **1** (21 ธ.ค. 11:36–11:51 · 14 นาที 59 วินาที · score 30) |
+    → **เจอเฉพาะเมื่อลดทั้งสองค่าพร้อมกัน** · k = 5 = segment แปลกได้ cluster ของตัวเอง (ไม่ถูกตีตั้งแต่ต้น) · k = 2 = ถูกตีแต่ยาว 15 นาที < 30 จึงโดน Min Anomaly Duration กรอง
+    · ผลขึ้นกับค่าที่คนตั้ง ไม่ได้ตั้งจากเป้าเตือนผิดต่อวัน · ช่วงเขย่า 16 ธ.ค. ไม่ถูกจับทุกแบบ (⬜ ข้อมูลวันนั้นสั้นเกินเป็น segment?)
+    · 🚨 ตัวที่เกลี่ยยอดแหลมคือ Aggregation AVG (14 จุดต่อ segment) ไม่ใช่ Min Anomaly Duration (มันแค่ตัดเหตุการณ์ที่สั้นทิ้ง)
+    · 🚨 **ระบุเวลาผิดช่วง (แท็บ Review):** ยอดแหลมจริง ~11:23 (`rms_z` ~0.08 g) และ ~11:30 (~0.23 g) = ช่วงขยับบอร์ด · ช่วงที่ถูกตี 11:36–11:51 **เรียบสนิท**
+      → segment 11:21–11:51 (มียอดแหลมทั้งสอง) ถูกตีถูกแล้ว แต่ป้ายแปะที่ **15 นาทีท้าย = หนึ่งก้าวเลื่อน 50%** ไม่ใช่ที่เหตุการณ์เกิด (⬜ อนุมานจากค่าตั้ง)
+      → คนหน้างานดูช่วงที่รายงานแล้วไม่เจออะไร · เวลาคลาดได้ถึงความยาว segment · ความหน่วงระดับ 15–30 นาที (เทียบ 50 s ของด่าน 5 ใน 6 บน MAFAULDA) · สองเหตุการณ์ถูกรวมเป็นหนึ่ง
+    · **สรุป (ครั้งเดียว · ข้อมูลน้อย · บอร์ดวางนิ่ง ไม่ใช่พัดลม):** เหมาะเป็นชั้นสรุปช้าบนคลาวด์ ไม่ใช่ตัวตรวจจับ real-time · ⬜ ลองซ้ำกับพัดลมก่อนเขียนรายงาน
 
 ⚠️ **รัน ThingsBoard CE ด้วย Docker บนเครื่องเดียวกับ stack ของเรา พอร์ต 1883 ชนกับ Mosquitto**
 ตัวที่สตาร์ทหลังจะล้ม ให้ปิด stack ของเราก่อน หรือแมปพอร์ตฝั่ง host ของ ThingsBoard
