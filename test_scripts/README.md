@@ -12,7 +12,8 @@
 test_scripts/
 ├── thingsboard/     โน้ตบุ๊ก → ThingsBoard ตรงๆ (ขั้น 0)
 ├── esp32_bridge/    ESP32 ตัวส่งต่อ UART → MQTT (E1)
-└── m1w/             Maix Dock / M1W · ESP8285 · ลิงก์ M1W → ESP32 (M0 · E2 · E3 · M2)
+├── m1w/             Maix Dock / M1W · ESP8285 · ลิงก์ M1W → ESP32 (M0 · E2 · E3 · M2)
+└── vib_node/        ESP32-S3 + ADXL345 · Modbus slave (ขั้น 3)
 ```
 
 โค้ดที่รันบนบอร์ดจริงอยู่ใน `firmware/` (เช่น [firmware/m1w/link.py](../firmware/m1w/link.py))
@@ -23,7 +24,7 @@ test_scripts/
 | โฟลเดอร์ | Python ที่ใช้ | เพราะ |
 |---|---|---|
 | `thingsboard/` | venv ของโปรเจกต์ (`venv/`) | ต้องการ `paho-mqtt` ซึ่งอยู่ใน `requirements.txt` |
-| `esp32_bridge/` · `m1w/` | Python ของ ESP-IDF | มี `pyserial` อยู่แล้ว (venv ของโปรเจกต์ไม่มี) |
+| `esp32_bridge/` · `m1w/` · `vib_node/` | Python ของ ESP-IDF | มี `pyserial` อยู่แล้ว (venv ของโปรเจกต์ไม่มี) |
 
 ```powershell
 $py = "D:/esp/.espressif/v6.1/tools/python/v6.1/venv/Scripts/python.exe"
@@ -72,6 +73,8 @@ cd test_scripts/m1w
 | [m1w/kpu_k1_board.py](m1w/kpu_k1_board.py) | K1 (KPU) | วาง `k1_board_data.py` + ไฟล์นี้เข้า REPL · โหลด `/flash/k1_ae.kmodel` · เทียบผล KPU กับ onnxruntime + จับเวลา · `python -I m1w_run.py COM5 D:/ACER/COOP/kpu-tools/k1/k1_board_data.py kpu_k1_board.py --call "k1()" --until K1_DONE --timeout 60` · ✅ ผ่าน 2026-12-23 (ตรงกับ onnxruntime corr 0.9999 · forward 0.68 ms) · relay หยุด → ถอดเสียบหลังรัน | USB ของ M1W | ❌ |
 | [m1w/relay_selftest.py](m1w/relay_selftest.py) | W3 | ทดสอบตรรกะ `relay.py` บนโน้ตบุ๊ก ด้วย Link ปลอม + นาฬิกาปลอม: เน็ตหาย · ส่งซ้ำ · คิวเต็ม · สถานะไม่หาย · `--mutate` แกล้งปิดการส่งซ้ำแล้วต้องล้ม | ไม่ต้อง (venv ของโปรเจกต์) | ❌ |
 | [m1w/m1w_files.py](m1w/m1w_files.py) | ลง /flash | จัดการไฟล์ใน `/flash` ของ K210: `ls` · `crc` · `get` (สำรองลงโน้ตบุ๊ก) · `put` (เขียน `.tmp` → ตรวจ crc32 + ขนาด → rename) · `mv` | USB อย่างเดียว | ✅ **เขียน /flash** · กัน `freq.conf` ไว้ในโค้ด · `mv` ไม่ทับไฟล์ที่มีอยู่ |
+| [vib_node/modbus_selftest.c](vib_node/modbus_selftest.c) | 3 (S3) | ทดสอบ `modbus_rtu.c` + `regmap.c` ของ vib_node บนโน้ตบุ๊ก (CRC · FC03/04/16 · exception · float ABCD · unlock · กัน torn write) · `clang -std=c11 -Wall -Wextra -I../../firmware/vib_node/main -o <scratch>/mb_selftest.exe modbus_selftest.c` · 57/57 · แกล้งพัง 4 แบบ จับได้ 4/4 | ไม่ต้อง | ❌ |
+| [vib_node/mb_master_probe.py](vib_node/mb_master_probe.py) | 3 (S3) | โน้ตบุ๊กเป็น Modbus master: อ่านบล็อก ก (magic · `test_float`) → เขียน `rot_hint_hz` (`--rot`) → วนอ่านบล็อกการวัด 68 register (ตรวจหัว=ท้าย · ตัวซ้ำ · ตัวนับกระโดด) → บล็อกวินิจฉัย · `--selftest` ไม่ต้องต่ออะไร · ✅ เทียบกับโค้ด slave ตัวจริงผ่าน harness แล้ว · ⬜ ของจริง | CP210x → ตัวแปลง ─A/B/GND─ ตัวแปลง → S3 GPIO17/18 | ❌ (เขียน holding register · ไม่ลง NVS เว้นแต่สั่ง command 1) |
 
 ตัวอย่างคำสั่ง (รันจากโฟลเดอร์ของสคริปต์นั้น)
 

@@ -23,6 +23,21 @@
 #define WAKE_TIMEOUT_MS   8                   // สั้นกว่า 10 ms ที่ FIFO 32 ช่องเต็ม
 #define SELF_TEST_AVG     50                  // ตัวอย่างที่เฉลี่ยต่อสถานะ (100 Hz → 0.5 s)
 
-#define ACQ_CORE          1                   // คอร์ 0 เก็บไว้ให้ Modbus ในขั้นถัดไป
+// ---- Modbus slave (UART1 → ตัวแปลง TTL-RS485) · docs/modbus-register-map.md · บัสเดียวกับ PZEM (D20)
+//   GPIO17 (TX) → TXD/DI ของตัวแปลง · GPIO18 (RX) ← RXD/RO · ⬜ ป้าย TXD/RXD ของโมดูลบางรุ่นต้องต่อตรงไม่ไขว้
+//   🚨 ใส่ pull-up 10 kΩ ที่ GPIO17 ภายนอก: ตอน S3 รีเซ็ต/แฟลช ขาลอย ตัวแปลงสลับทิศเองอาจขับบัสค้าง → PZEM เงียบไปด้วย
+#define MB_UART           UART_NUM_1
+#define PIN_MB_TX         17
+#define PIN_MB_RX         18
+// ตัวแปลงมีขา DE/RE → ต่อ DE+RE เข้าด้วยกันแล้วไป GPIO16 และตั้งเป็น 16 · ตัวแปลงสลับทิศอัตโนมัติ → -1
+// ⬜ รอดูโมดูลที่สั่ง (2026-12-24) ว่าเป็นแบบไหน
+#define PIN_MB_DE         (-1)
+#define MB_DEFAULT_ID     2                   // PZEM = 1 · ห้ามซ้ำบนบัส
+#define MB_DEFAULT_BAUD_CODE 0                // 0 = 9,600 (ตาม PZEM ทั้งบัส) · ค่าที่บันทึกใน NVS มาก่อนค่านี้
+#define MB_CORE           0
+#define MB_PRIO           10
+#define FW_VERSION        0x0001              // 0.1 · ส่งออกที่ input register 2
+
+#define ACQ_CORE          1                   // คอร์ 0 = Modbus
 #define ACQ_PRIO          20
 #define SUMM_PRIO         5

@@ -2182,7 +2182,14 @@ M1W = โมดูล **Kendryte K210** (RISC-V 64 บิต 2 คอร์ · �
   ใบสั่งซื้อ: **ESP32-S3 "N16" × 2** (⬜ มี `R8` ไหม) · **GY-291 × 2** · **TTL-RS485 × 3** (⬜ DE/RE หรือสลับทิศเอง) · บอร์ดขยายขา S3 · สาย Type-C × 2 · สายจัมเปอร์ 20 cm · breadboard · perfboard · ข้อต่อสาย SPL-63 × 2
 🧩 **เฟิร์มแวร์ S3 ขั้นที่ 1 → `firmware/vib_node/`** (เขียน 2026-12-24 · ✅ build esp32s3 ผ่าน ไม่มี warning · ⬜ ยังไม่ได้รันกับของจริง)
   ไดรเวอร์ ADXL345 SPI (mode 3 · 2 MHz · full res ±16 g · FIFO stream watermark 16 → INT1) · task อ่าน priority 20 คอร์ 1 · double buffer 4,096 × 3 · พิมพ์สรุปทุกหน้าต่าง (fs · ovf · dup · clip · mean · rms)
-  · ขั้นตอนตรวจวันแรก + ตารางว่าแต่ละช่องควรเห็นอะไร → `firmware/vib_node/README.md` · ⬜ ขั้น 2 ตัวชี้วัด · 3 Modbus slave · 4 raw ทาง USB
+  · ขั้นตอนตรวจวันแรก + ตารางว่าแต่ละช่องควรเห็นอะไร → `firmware/vib_node/README.md` · ⬜ ขั้น 2 ตัวชี้วัด · 4 raw ทาง USB
+  · ✅ **ขั้น 3 Modbus slave เขียนแล้ว 2026-12-24 (build ผ่าน ไม่มี warning · ⬜ UART/RS485 ยังไม่ได้ลองกับของจริง)** · **เขียนเอง ไม่ใช้ `esp-modbus`**
+    เพราะกติกาข้อ 5.1 ต้องสลับทั้งบล็อกภายใต้ lock เดียวกับที่ตอบคำขอ · แยกเป็น C ล้วน (`modbus_rtu.c` · `regmap.c`) + ส่วน ESP-IDF (`mb_slave.c`)
+    · ทดสอบบนโน้ตบุ๊ก `test_scripts/vib_node/modbus_selftest.c` **57/57** · แกล้งพัง 4 แบบ (สลับลำดับคำ float · ถอดตัวกัน torn write · unlock ไม่หมดอายุ · ข้าม CRC) จับได้ 4/4
+    · master บนโน้ตบุ๊ก `mb_master_probe.py` (pyserial) เทียบกับโค้ด slave ตัวจริงผ่าน harness: ทุกช่องอ่านกลับตรงค่าที่ใส่ (ครั้งเดียว) → ใช้ทดสอบ S3 วันที่ 26 ได้โดยไม่ต้องรอ master บน M1W
+    · ค่าเริ่มต้น **ID 2 · 9,600 8N1** (แก้ `baud_code` ในเอกสาร register map จาก 1 → 0 ให้ตรง D20) · ค่าที่ master สั่งบันทึกอยู่ใน NVS รอดข้ามการแฟลชแอป → `erase-flash` เพื่อกลับค่าเริ่มต้น
+    · ตอนนี้ส่งแค่ p2p + rms ต่อแกน · อีก 18 ช่องเป็น NaN จนกว่าขั้น 2 · Modbus ขึ้นก่อนรอเซ็นเซอร์ (สาย SPI ผิดยังเห็น `SENSOR_OK` = 0)
+    · ⬜ บัสเดียวกับ PZEM: PZEM ตอบเร็วกว่าความเงียบ 3 ตัวอักษร → slave เห็นสองเฟรมเป็นเฟรมเดียว CRC ผิด นับ `rx_err` (ไม่ตอบผิด) · ⬜ pull-up 10 kΩ ที่ GPIO17
   · 🚨 INT1 ของ watermark เป็น*ระดับ* แต่ ISR จับ*ขอบ* → อ่านไม่ลงต่ำกว่า watermark = ไม่มีขอบใหม่ task ไม่ตื่นอีกเลย → กันด้วย timeout 8 ms + ตัวนับ `wto`
   · ⬜ ค่าคงที่ของ ADXL345 ในโค้ด (register · 3.9 mg/LSB · เว้น 5 µs ระหว่างอ่าน FIFO · ทิศ self-test X+ Y− Z+) เขียนจากความจำ → เทียบ datasheet Rev. G
 → **แยกโค้ดส่วนอ่านเซ็นเซอร์ออกจากส่วนคำนวณ/ส่ง MQTT** ตอนเปลี่ยน MPU6050 → ADXL345 จะแก้ไฟล์เดียว · โค้ด ThingsBoard ใช้ต่อได้ทั้งหมด

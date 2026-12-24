@@ -1,13 +1,16 @@
-// vib_node ขั้นที่ 1: ADXL345 → ESP32-S3 · อ่าน FIFO ต่อเนื่อง ประกอบหน้าต่าง 4,096 ตัวอย่าง แล้วพิมพ์สรุปทุกหน้าต่าง
+// vib_node: ADXL345 → ESP32-S3 · อ่าน FIFO ต่อเนื่อง ประกอบหน้าต่าง 4,096 ตัวอย่าง → พิมพ์สรุป + ตอบ Modbus
 //
-// ยังไม่มี: ตัวชี้วัด 24 ตัว (features.c) · Modbus slave · ส่ง raw ทาง USB — ทำทีละข้อต่อ
-// เป้าของขั้นนี้คือพิสูจน์ว่า "ข้อมูลที่เข้ามาครบและถูก" ก่อนจะเอาไปคำนวณอะไรทั้งนั้น
+// ขั้นที่ 1 (อ่านเซ็นเซอร์) + ขั้นที่ 3 (Modbus slave) · ยังไม่มี: ตัวชี้วัดครบ 24 ตัว (features.c · ขั้น 2)
+//   → ตอนนี้ส่งแค่ p2p กับ rms ต่อแกน ช่องอื่นเป็น NaN · ส่ง raw ทาง USB (ขั้น 4)
+// เป้าของขั้น 1 คือพิสูจน์ว่า "ข้อมูลที่เข้ามาครบและถูก" ก่อนจะเอาไปคำนวณอะไรทั้งนั้น
 //
 // ลำดับตอนบูต
+//   0. อ่านค่าตั้ง Modbus จาก NVS → เตรียมตาราง register → เปิด UART (master ถามได้ทันที เห็น SENSOR_OK = 0)
 //   1. อ่าน DEVID ซ้ำจนได้ 0xE5 (ไม่ได้ = สายผิด · วนรอ ไม่รีบูต)
 //   2. self-test → พิมพ์ผลต่างต่อแกน (ทิศต้องเป็น X+ · Y− · Z+)
 //   3. เริ่ม stream 3,200 Hz · watermark 16 → task อ่าน (priority สูง · ปลุกด้วย INT1)
 //   4. ทุกหน้าต่าง: พิมพ์ fs ที่วัดได้ · FIFO ล้น · ค่าซ้ำ · ตัดยอด · ค่าเฉลี่ย (แรงโน้มถ่วง) · rms
+//      แล้วเขียนผลลงตาราง register ทั้งบล็อกภายใต้ lock เดียวกับ task Modbus (กันอ่านฉีก)
 //
 // ตรวจวันแรก (บอร์ดวางนิ่ง หน้าโมดูลหงายขึ้น): |mean| ≈ 1.00 g · ovf = 0 · fs ≈ 3,200 (⬜ ความคลาดของ ODR
 // ไม่มีใน datasheet → วัดเอง) · rms ไม่กี่ mg = พื้น noise · dup ≈ 0
@@ -18,12 +21,15 @@
 #include "driver/spi_master.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "adxl345.h"
 #include "config.h"
+#include "mb_slave.h"
+#include "regmap.h"
 
 static const char *TAG = "vib";
 
@@ -56,6 +62,7 @@ static volatile uint64_t s_samples_total;
 static volatile int64_t  s_t_first_us;
 static volatile int      s_first_n;      // จำนวนตัวอย่างในก้อนแรก (ถูกอ่าน ณ เวลา s_t_first_us)
 static volatile uint32_t s_overrun_total, s_dropped_windows, s_spi_err;
+static uint16_t s_boot_count;            // จาก NVS · ส่งออกที่ input register 90
 
 // ISR ของขา INT1 (FIFO ถึง watermark) — แค่ปลุก task อ่าน ห้ามคุย SPI ใน ISR
 static void IRAM_ATTR int1_isr(void *arg)
@@ -147,12 +154,24 @@ static void acq_task(void *arg)
 }
 
 // ---------------------------------------------------------------- task สรุป (แทนที่ด้วยตัวชี้วัด 24 ตัวในขั้นถัดไป)
-// รอหน้าต่างที่เต็มจากคิว → คำนวณ mean / rms / p2p ต่อแกน → ปล่อยบัฟเฟอร์ → พิมพ์หนึ่งบรรทัด
+// รอหน้าต่างที่เต็มจากคิว → อ่านความเร็วรอบที่ master ให้มา → คำนวณ mean / rms / p2p ต่อแกน
+// → ปล่อยบัฟเฟอร์ → เขียนผลลงตาราง register (ถือ lock) → พิมพ์หนึ่งบรรทัด
 static void summarize_task(void *arg)
 {
     window_t w;
+    const float bin_hz = 3200.0f / WINDOW_N;   // ความละเอียดความถี่ 0.78 Hz · tol_hz ห้ามแคบกว่านี้ (บทเรียน tol_hz)
     for (;;) {
         xQueueReceive(s_q, &w, portMAX_DELAY);
+        int64_t t0 = esp_timer_get_time();
+
+        // อ่านค่าที่ master เขียนไว้ "ครั้งเดียวต่อหน้าต่าง" ตอนเริ่มคำนวณ → ทั้งหน้าต่างใช้ค่าชุดเดียวกัน
+        bool rot_missing, tol_clamped;
+        mb_lock();
+        float rot = rm_rot_hint((uint64_t)(t0 / 1000), &rot_missing);
+        float tol = rm_tol_hz(bin_hz, &tol_clamped);
+        mb_unlock();
+        (void)tol;                  // ⬜ ยังไม่มีตัวชี้วัดที่ใช้ (h1_frac · r21 · e_low · e_mid มาในขั้น 2)
+
         const int16_t *b = s_win[w.buf];
         float mean[AXES], rms[AXES], p2p[AXES];
         // วนทีละแกน (x y z)
@@ -174,6 +193,33 @@ static void summarize_task(void *arg)
             p2p[a] = (float)(hi - lo) * ADXL345_LSB_G;
         }
         s_busy[w.buf] = false;      // คำนวณจากบัฟเฟอร์เสร็จแล้ว → task อ่านใช้ต่อได้ (พิมพ์ทีหลังเพราะ printf ช้า)
+        uint32_t compute_us = (uint32_t)(esp_timer_get_time() - t0);
+
+        // ประกอบบล็อกการวัดของหน้าต่างนี้ (ตัวชี้วัดที่ยังไม่ได้คำนวณ = NaN ไม่ใช่ 0 → master แยกได้ว่า "ไม่มีค่า")
+        rm_window_t rw = {
+            .counter = w.seq, .end_ms = (uint32_t)(w.t_end_us / 1000), .samples = w.n, .fs = w.fs_win,
+            .rot_used = rot_missing ? NAN : rot, .clip = w.clip,
+        };
+        rw.status = ST_SENSOR_OK;                           // ถึงตรงนี้ได้ = DEVID ผ่านแล้ว
+        if (w.overrun) rw.status |= ST_FIFO_OVERRUN;        // ตัวอย่างหายในหน้าต่างนี้ → master ต้องทิ้ง
+        if (w.n < WINDOW_N) rw.status |= ST_SHORT_WINDOW;   // (ตอนนี้ไม่เกิด · หน้าต่างประกอบจนเต็มเท่านั้น)
+        if (rot_missing) rw.status |= ST_ROT_MISSING;
+        if (w.clip) rw.status |= ST_CLIPPED;
+        if (w.warmup) rw.status |= ST_WARMUP;
+        if (tol_clamped) rw.status |= ST_TOL_CLAMPED;
+        // วนทีละแกน: ใส่ค่าเฉลี่ย · ตั้งตัวชี้วัดทั้งหมดเป็น NaN ก่อน แล้วเติมเฉพาะที่คำนวณแล้ว
+        for (int a = 0; a < AXES; a++) {
+            rw.mean[a] = mean[a];
+            for (int k = 0; k < RM_FEATS; k++) rw.feat[a][k] = NAN;
+            rw.feat[a][0] = p2p[a];     // ลำดับเดียวกับ lowband.FEATURES: 0 = p2p · 1 = rms
+            rw.feat[a][1] = rms[a];
+        }
+        // เขียนทั้งบล็อกในครั้งเดียวภายใต้ lock → คำขอของ master เห็นหน้าต่างเก่าทั้งชุดหรือใหม่ทั้งชุด
+        mb_lock();
+        rm_set_window(&rw);
+        rm_set_diag(s_overrun_total, mb_rx_err(), compute_us, s_boot_count,
+                    (uint16_t)esp_reset_reason(), (uint16_t)(esp_get_free_heap_size() / 1024));
+        mb_unlock();
 
         float gmag = sqrtf(mean[0] * mean[0] + mean[1] * mean[1] + mean[2] * mean[2]);
         int64_t span = w.t_end_us - s_t_first_us;
@@ -224,7 +270,7 @@ static void run_self_test(void)
              ok ? "ทิศถูก ✅" : "⚠️ ทิศ/ขนาดไม่เข้าเค้า (เซ็นเซอร์ถูกขยับระหว่างวัด? ชิปเสีย?)");
 }
 
-// จุดเริ่ม: จองบัฟเฟอร์ → เปิด SPI → รอเซ็นเซอร์ → self-test → ตั้งขา INT1 → เริ่ม task → เริ่ม stream
+// จุดเริ่ม: จองบัฟเฟอร์ → เปิด Modbus → เปิด SPI → รอเซ็นเซอร์ → self-test → ตั้งขา INT1 → เริ่ม task → เริ่ม stream
 void app_main(void)
 {
     ESP_LOGI(TAG, "vib_node · window %d @ ODR code 0x%02X · watermark %d · SPI %d Hz",
@@ -240,6 +286,15 @@ void app_main(void)
         }
     }
     s_q = xQueueCreate(2, sizeof(window_t));
+
+    // Modbus ขึ้นก่อนรอเซ็นเซอร์ → ถ้าสาย SPI ผิด master ยังถามได้และเห็น SENSOR_OK = 0 แทนที่จะ timeout เงียบๆ
+    rm_settings_t st;
+    mb_settings_load(&st, &s_boot_count);
+    rm_init(&st, FW_VERSION, WINDOW_N, 3200, 16);
+    esp_err_t mb_err = mb_slave_start(&st);
+    if (mb_err != ESP_OK) {                 // เปิด UART ไม่ได้ → ยังวัดและพิมพ์ต่อได้ แค่ไม่มี Modbus
+        ESP_LOGE(TAG, "เปิด Modbus ไม่สำเร็จ (%s)", esp_err_to_name(mb_err));
+    }
 
     adxl345_bus_t bus = {
         .host = SPI2_HOST, .pin_cs = PIN_CS, .pin_mosi = PIN_MOSI,
