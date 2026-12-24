@@ -63,10 +63,12 @@ MODEL_PATH = '/flash/model.json'
 _INF = float('inf')
 
 
+# จำนวนจริงที่ใช้คำนวณได้ (ไม่ใช่ NaN / ±inf) · v == v เป็นเท็จเฉพาะ NaN
 def _finite(v):
     return v == v and v != _INF and v != -_INF
 
 
+# เป็นตัวเลข (int/float) จริงไหม · ไม่นับ bool
 def _is_num(v):
     # type() ไม่ใช่ isinstance() เพราะ True เป็น int ด้วย
     return type(v) in (int, float)
@@ -74,6 +76,7 @@ def _is_num(v):
 
 def check_model(m):
     # คืนรายการปัญหา (ว่าง = ใช้ได้) · ไม่โยน exception เพื่อให้ selftest ตรวจทีละข้อได้
+    # ไล่ตรวจทีละฟิลด์ของไฟล์โมเดล: ชนิด/เวอร์ชัน → ชื่อตัวชี้วัด → mean/sd ทุกระดับ → ค่าเกณฑ์ → fs
     p = []
     if not isinstance(m, dict):
         return ['model is not an object']
@@ -88,6 +91,7 @@ def check_model(m):
     if not isinstance(feats, list) or not feats:
         return p + ['features missing']
     n = len(feats)
+    # ชื่อตัวชี้วัดต้องเป็นสตริง และห้ามขึ้นต้น m1w_ (ไม่งั้นผลจะไปผิด device)
     for f in feats:
         if not isinstance(f, str) or f.startswith('m1w_'):
             p.append('bad feature name %r' % (f,))
@@ -98,6 +102,7 @@ def check_model(m):
     if not isinstance(levels, dict) or not levels:
         p.append('levels missing')
     else:
+        # ทุกระดับความเร็วต้องมี mean/sd ครบทุกตัวชี้วัด เป็นตัวเลขจริง และ sd > 0 (หารด้วยศูนย์ไม่ได้)
         for name in levels:
             lv = levels[name]
             mean = lv.get('mean') if isinstance(lv, dict) else None
@@ -111,12 +116,14 @@ def check_model(m):
             elif not all(_is_num(v) and _finite(v) and v > 0 for v in sd):
                 p.append('level %s: sd must be > 0' % name)
     dl = m.get('default_level')
+    # ระดับปริยายต้องมีอยู่จริง และใช้ได้เฉพาะโมเดลที่มีระดับเดียว
     if dl is not None:
         if not isinstance(levels, dict) or dl not in levels:
             p.append('default_level not in levels')
         elif len(levels) != 1:
             # หลายระดับแล้วมีค่าปริยาย = ข้อความที่ไม่บอกระดับจะถูกเทียบกับระดับที่อาจไม่ได้เปิดอยู่
             p.append('default_level allowed only with a single level')
+    # ค่าเกณฑ์ของด่าน: 1 ≤ k ≤ m · vote_min ไม่เกินจำนวนตัวชี้วัด · z_feat / hard_z เป็นบวก
     k, mm, vm = m.get('k'), m.get('m'), m.get('vote_min')
     if type(k) is not int or type(mm) is not int or not 1 <= k <= mm:
         p.append('need integers 1 <= k <= m')
@@ -139,6 +146,7 @@ def check_model(m):
 
 def load_model(path=MODEL_PATH):
     # ไม่มีไฟล์ → None (ตัวประเมินปิด) · มีไฟล์แต่ผิด → ValueError (ต้องส่งเสียง ไม่ใช่ปิดเงียบๆ)
+    # อ่านไฟล์ทั้งก้อน · ไม่มีไฟล์ (OSError) = ไม่ได้ลงโมเดล → ปิดตัวประเมิน
     try:
         with open(path) as f:   # with เสมอ: MaixPy file handle รั่วแล้ว open() ได้ ENOENT (CLAUDE.md)
             txt = f.read()
@@ -146,7 +154,7 @@ def load_model(path=MODEL_PATH):
         return None
     m = json.loads(txt)
     prob = check_model(m)
-    if prob:
+    if prob:                     # มีไฟล์แต่ค่าผิด → แจ้งเป็น error พร้อมรายการปัญหา
         raise ValueError('bad model %s: %s' % (path, '; '.join(prob)))
     return m
 
@@ -184,20 +192,25 @@ class Gate:
         self.k, self.m, self.hard_z = k, m, hard_z
         self.hist = []
 
+    # ใส่ผลของหน้าต่างล่าสุด (ผิดปกติไหม) แล้วตัดสินว่าถึงขั้นเตือนหรือยัง
+    #   เตือนเมื่อ: ใน m หน้าต่างล่าสุดผิดปกติ ≥ k หน้าต่าง  หรือ  max_z เกิน hard_z (เตือนทันที)
     def update(self, anomaly, max_z=0.0):
         self.hist.append(bool(anomaly))
-        if len(self.hist) > self.m:
+        if len(self.hist) > self.m:      # เก็บแค่ m หน้าต่างล่าสุด (หน้าต่างเลื่อน)
             self.hist.pop(0)
         votes = sum(1 for a in self.hist if a)
         immediate = self.hard_z is not None and max_z > self.hard_z
         return {'alarm': votes >= self.k or immediate, 'immediate': immediate,
                 'votes': votes, 'window': len(self.hist), 'needed': self.k}
 
+    # ล้างประวัติ (ลำดับหน้าต่างขาด → เริ่มนับใหม่)
     def reset(self):
         self.hist = []
 
 
+# Evaluator = ตัวประเมินที่ใช้งานจริง · evaluate() รับหนึ่งหน้าต่าง คืน dict ผล (verdict ...)
 class Evaluator:
+    # ตรวจไฟล์โมเดลซ้ำ (เผื่อสร้างตรงจาก dict) แล้วเตรียมด่าน k ใน m
     def __init__(self, model):
         prob = check_model(model)
         if prob:
@@ -213,11 +226,13 @@ class Evaluator:
     def version(self):
         return self.m['model_version']
 
+    # ล้างด่าน · นับเฉพาะครั้งที่มีประวัติให้ล้างจริง
     def _reset(self):
         if self.gate.hist:
             self.resets += 1
         self.gate.reset()
 
+    # ประกอบ dict ผลลัพธ์ · ใส่ severity เฉพาะเมื่อไม่ใช่ info · ใส่คีย์เสริมเฉพาะที่ไม่ใช่ None (ประหยัดโควตา)
     def _out(self, verdict, severity, **kw):
         self.counts[verdict] = self.counts.get(verdict, 0) + 1
         out = {'verdict': verdict}
@@ -233,18 +248,19 @@ class Evaluator:
         self._reset()
         return self._out('indeterminate', severity, caveat=why)
 
+    # ประเมินหนึ่งหน้าต่าง · ตัดกรณีตรวจไม่ได้ทีละข้อก่อน (1–3) แล้วค่อยคำนวณ z (4) และผ่านด่าน (5)
     def evaluate(self, values, seq_break=False):
-        if seq_break:
+        if seq_break:                    # relay บอกว่าลำดับขาด → ล้างด่าน
             self._reset()
 
         # 1 — ระดับความเร็ว
         lv = values.get('level')
-        if lv is None:
+        if lv is None:                   # ข้อความไม่บอกระดับ → ใช้ค่าปริยาย (ถ้ามี)
             lv = self.m.get('default_level')
-        if not isinstance(lv, str) or lv not in self.m['levels']:
+        if not isinstance(lv, str) or lv not in self.m['levels']:   # ระดับที่โมเดลไม่รู้จัก
             self.level = None
             return self._indeterminate('level_unknown')
-        if self.level is not None and lv != self.level:
+        if self.level is not None and lv != self.level:   # เปลี่ยนระดับ → ประวัติเดิมเทียบกับเส้นฐานอื่น ล้าง
             self._reset()
         self.level = lv
 
@@ -262,12 +278,13 @@ class Evaluator:
         # 4 — z ต่อตัวชี้วัด
         ref = self.m['levels'][lv]
         zs = []
+        # วนทุกตัวชี้วัดในโมเดล: ข้ามตัวที่ไม่มี/ไม่ใช่ตัวเลข · log ถ้ากำหนด · z = (ค่า − mean) / sd ของระดับนี้
         for i in range(len(self.feats)):
             v = values.get(self.feats[i])
-            if not _is_num(v) or not _finite(v):
+            if not _is_num(v) or not _finite(v):   # ไม่มีค่า / NaN → ข้ามตัวนี้
                 continue
             if self.log[i]:
-                if v <= 0:
+                if v <= 0:               # log ของค่า ≤ 0 ไม่ได้ → ข้าม
                     continue
                 v = math.log(v)
             zs.append(((v - ref['mean'][i]) / ref['sd'][i], self.feats[i]))
@@ -275,9 +292,9 @@ class Evaluator:
             return self._indeterminate('no_usable_features')
 
         zf = self.m['z_feat']
-        n_exceed = sum(1 for z in zs if abs(z[0]) > zf)
+        n_exceed = sum(1 for z in zs if abs(z[0]) > zf)   # จำนวนตัวชี้วัดที่หลุดเกณฑ์ (โหวต)
         worst = zs[0]
-        for z in zs:
+        for z in zs:                     # หาตัวที่ |z| สูงสุด (บอกว่าแกน/ตัวไหนผิดปกติที่สุด)
             if abs(z[0]) > abs(worst[0]):
                 worst = z
         max_z = abs(worst[0])
@@ -286,7 +303,7 @@ class Evaluator:
         # 5 — ด่าน k ใน m
         g = self.gate.update(anomaly, max_z)
         score = round(max_z, 2)
-        if g['alarm']:
+        if g['alarm']:                   # ผ่านด่านแล้ว → ผิดปกติจริง ปลุกคน
             return self._out('unknown_anomaly', 'alarm', score=score, worst=worst[1],
                              caveat='immediate_hard_threshold' if g['immediate'] else None)
         if anomaly:

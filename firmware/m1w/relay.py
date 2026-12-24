@@ -51,7 +51,11 @@ FLUSH_GAP_MS = 200    # เว้นระหว่างข้อความ�
 _ticks_add = getattr(time, 'ticks_add', None) or (lambda a, b: a + b)
 
 
+# Relay = สมองของการส่งต่อ
+#   handle()   รับข้อมูลบอร์ดเขียวหนึ่งก้อน → ตรวจ seq → ประเมิน → เข้าคิวขาออก
+#   flush()    ส่งจากหัวคิวขึ้น bridge · ส่งไม่ได้ก็เก็บไว้ลองใหม่
 class Relay:
+    # เตรียมตัวนับทั้งหมด + คิวขาออกว่าง
     def __init__(self, link, ev=None):
         self.l = link
         self.ev = ev           # evaluator.Evaluator หรือ None (ปิด)
@@ -68,15 +72,16 @@ class Relay:
 
     def _check_seq(self, s):
         # คืน True = ส่งต่อ · False = ซ้ำ ไม่ส่ง
+        # ไม่มี seq หรือเป็นข้อความแรก → ยังไม่มีอะไรให้เทียบ จำไว้แล้วส่งต่อ
         if s is None or self.last_seq is None:
             self.last_seq = s
             return True
-        if s == self.last_seq:
+        if s == self.last_seq:             # เท่าตัวก่อน = ส่งซ้ำ
             self.dup += 1
             return False
-        if s < self.last_seq:
+        if s < self.last_seq:              # ถอยหลัง = บอร์ดเขียวรีเซ็ต
             self.restart += 1
-        elif s > self.last_seq + 1:
+        elif s > self.last_seq + 1:        # กระโดด = มีข้อความหายระหว่างทาง (นับจำนวนที่หาย)
             self.miss += s - self.last_seq - 1
         self.last_seq = s
         return True
@@ -84,7 +89,7 @@ class Relay:
     def evaluate(self, values, seq_break=False):
         # คืน dict ที่จะแนบไปกับข้อความ (verdict / score / ...) · ไม่มีโมเดล = {} (ไม่เพิ่มคีย์ ไม่กินโควตา)
         # 🚨 ตัวประเมินพังต้องไม่ทำให้ข้อมูลหยุดไหล → จับ exception แล้วตอบ indeterminate + นับ m1w_eval_err
-        if self.ev is None:
+        if self.ev is None:                # ไม่มีโมเดล → ไม่แนบอะไร
             return {}
         try:
             return self.ev.evaluate(values, seq_break)
@@ -93,15 +98,19 @@ class Relay:
             print('eval error', e)
             return {'verdict': 'indeterminate', 'severity': 'warn', 'caveat': 'evaluator_error'}
 
+    # จำนวนข้อความที่หายทั้งหมด: ทิ้งจากคิวขาออก + คิว SENS ของ link ล้น
     def _lost_total(self):
         return self.lost + self.l.n_sens_drop
 
+    # ลายเซ็นของตัวนับปัญหา · เปลี่ยนเมื่อไร = ต้องรีบส่งสถานะใหม่ (ไม่รอครบ STATUS_EVERY)
     def _sig(self):
         return (self.bad, self.miss, self.dup, self.restart, self._lost_total(), self.eval_err)
 
+    # ถึงเวลาแนบสถานะไหม: ครบรอบ หรือมีตัวนับปัญหาเปลี่ยนตั้งแต่ส่งครั้งล่าสุด
     def _status_due(self):
         return self._since_status >= STATUS_EVERY or self._sig() != self._sent_sig
 
+    # สถานะ m1w_* ที่จะแนบไปกับข้อความ (ไป device bridge-01 เพราะขึ้นต้น m1w_)
     def _status(self):
         return {'m1w_rx': self.rx, 'm1w_bad': self.bad, 'm1w_miss': self.miss,
                 'm1w_dup': self.dup, 'm1w_restart': self.restart,
@@ -113,13 +122,13 @@ class Relay:
         self.rx += 1
         try:
             obj = ujson.loads(payload.decode())
-        except Exception as e:
+        except Exception as e:             # JSON อ่านไม่ออก
             self.bad += 1
             print('bad', e, payload[:60])
             return False
         # บอร์ดเขียวส่งได้สองรูป: {...} หรือ {"ts":ms,"values":{...}}
         values = obj.get('values', obj) if isinstance(obj, dict) else None
-        if not isinstance(values, dict):
+        if not isinstance(values, dict):   # ไม่ใช่ object (เช่นเป็นตัวเลข/list) → ใช้ไม่ได้
             self.bad += 1
             print('bad shape', payload[:60])
             return False
@@ -131,7 +140,7 @@ class Relay:
             print('bad seq', repr(s))
             return False
         before = (self.miss, self.restart)
-        if not self._check_seq(s):
+        if not self._check_seq(s):         # ซ้ำ → ไม่ส่งต่อ ไม่ประเมิน
             print('dup seq', s)   # หน้าต่างซ้ำไม่ถึงตัวประเมิน → ไม่โหวตซ้ำในด่าน k ใน m
             return False
         seq_break = (self.miss, self.restart) != before   # หน้าต่างหาย / บอร์ดรีเซ็ต → ด่านต้องล้าง
@@ -139,10 +148,11 @@ class Relay:
         ts = obj.get('ts') if 'values' in obj else None
         if not ts:
             ts = self.l.now_ms()
+        # ข้อความขาออก = ค่าจากบอร์ดเขียว + ผลประเมิน (verdict · score ...) เก็บเป็นสตริง JSON ในคิว
         out = dict(values)
         out.update(self.evaluate(values, seq_break))
         self.outbox.append([values.get('seq'), ts, ujson.dumps(out), 0])
-        if len(self.outbox) > OUTBOX_MAX:
+        if len(self.outbox) > OUTBOX_MAX:  # คิวเต็ม → ทิ้งตัวเก่าสุด
             old = self.outbox.pop(0)
             self.lost += 1
             print('outbox full, dropped seq', old[0])
@@ -150,23 +160,25 @@ class Relay:
         self.fwd += 1
         return True
 
+    # ประกอบบรรทัดที่จะส่งจากหนึ่งรายการในคิว (แนบสถานะ m1w_* ถ้าขอ)
     def _line(self, item, with_status):
         ts, vjson = item[1], item[2]   # item = [seq, ts, json ของ values, ต้องรอ 0/1]
-        if with_status:
+        if with_status:                    # แปลงกลับเป็น dict เพื่อเติมคีย์สถานะ แล้วแปลงเป็น JSON อีกครั้ง
             v = ujson.loads(vjson)
             v.update(self._status())
             vjson = ujson.dumps(v)
-        if ts:
+        if ts:                             # รู้เวลา → ห่อ ts · ไม่รู้ → ส่งแบน ให้ bridge ใส่เวลาเอง
             return '{"ts":%d,"values":%s}' % (ts, vjson)
         return vjson
 
     def flush(self):
         # ส่งจากหัวคิว · คืนจำนวนที่ส่งสำเร็จรอบนี้
-        if not self.outbox:
+        if not self.outbox:                # คิวว่าง ไม่มีอะไรต้องส่ง
             return 0
-        if time.ticks_diff(time.ticks_ms(), self._next_try) < 0:
+        if time.ticks_diff(time.ticks_ms(), self._next_try) < 0:   # เพิ่งส่งไม่ได้ ยังไม่ถึงเวลาลองใหม่
             return 0
         sent = 0
+        # วนส่งจากหัวคิวทีละข้อความ ไม่เกิน FLUSH_BATCH ต่อรอบ (เพื่อกลับไปรับ SENS ใหม่ได้ทัน)
         while self.outbox and sent < FLUSH_BATCH:
             item = self.outbox[0]
             newest = len(self.outbox) == 1
@@ -174,10 +186,10 @@ class Relay:
             if with_status:
                 sig = self._sig()   # จับก่อนส่ง · ถ้าตัวนับเปลี่ยนระหว่างนี้ รอบหน้าจะส่งใหม่
             r = self.l.send_line(self._line(item, with_status))
-            if r == 'ok':
+            if r == 'ok':                  # bridge รับแล้ว → เอาออกจากคิว
                 self.outbox.pop(0)
                 self.fwd_ok += 1
-                if item[3]:
+                if item[3]:                # เคยค้างเพราะส่งไม่ได้ แต่ตอนนี้ส่งสำเร็จ = กู้คืนได้
                     self.late += 1
                 if with_status:
                     self._sent_sig = sig
@@ -185,13 +197,13 @@ class Relay:
                 sent += 1
                 print('sent seq', item[0], 'late' if item[3] else '', 'status' if with_status else '',
                       'left', len(self.outbox))
-                if self.outbox:
+                if self.outbox:            # ยังมีค้าง → เว้นช่วงก่อนส่งตัวถัดไป ไม่ถล่ม bridge/ThingsBoard
                     time.sleep_ms(FLUSH_GAP_MS)
-            elif r == 'rejected':
+            elif r == 'rejected':          # bridge บอกว่าบรรทัดผิดรูป → ส่งซ้ำก็ผิด ทิ้งเลย
                 self.outbox.pop(0)
                 self.lost += 1
                 print('rejected seq', item[0], self.l.last)
-            else:
+            else:                          # offline / timeout → หยุดรอบนี้ ลองใหม่ใน RETRY_MS
                 for it in self.outbox:   # ทั้งคิวต้องรอ ไม่ใช่แค่หัวคิว (≤ 240 ตัว ทุก 5 s)
                     it[3] = 1
                 self._next_try = _ticks_add(time.ticks_ms(), RETRY_MS)
@@ -200,6 +212,7 @@ class Relay:
         return sent
 
 
+# จุดเริ่ม (main.py เรียก): ปิด ESP8285 → เปิดสาย → PING/TIME → โหลดโมเดล → วนรับ-ส่งทุก 20 ms
 def run(secs=None):
     # secs = None → วนไปเรื่อยๆ (หยุดด้วย Ctrl+C)
     esp8285_off()
@@ -211,6 +224,7 @@ def run(secs=None):
     print('model', ev.version() if ev else 'none')
     r = Relay(l, ev)
     t0 = time.ticks_ms()
+    # วนหลัก: หยิบข้อมูลบอร์ดเขียวที่ค้างทั้งหมดมาจัดการ → ส่งจากคิว → พัก 20 ms
     while secs is None or time.ticks_diff(time.ticks_ms(), t0) < secs * 1000:
         for p in l.pop_sens():
             r.handle(p)

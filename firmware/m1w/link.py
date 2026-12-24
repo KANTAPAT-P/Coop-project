@@ -32,7 +32,12 @@ def esp8285_off():
     GPIO(GPIO.GPIOHS1, GPIO.OUT).value(0)
 
 
+# Link = ช่องคุยกับ ESP32 bridge หนึ่งสาย
+#   _poll()     อ่าน UART → ตัดเป็นบรรทัด (แยก SENS เข้าคิว · จำ TIME)
+#   wait()      รอคำตอบที่ขึ้นต้นด้วยคำที่ต้องการ
+#   send_line() ส่ง JSON หนึ่งบรรทัดแล้วรอ OK/ERR · pop_sens() หยิบข้อมูลบอร์ดเขียวที่ค้าง
 class Link:
+    # เปิด UART1 บนขา tx/rx แล้วล้างขยะที่อาจค้างในสายตอนเพิ่งเปิดไฟ
     def __init__(self, tx=TX_PIN, rx=RX_PIN, baud=BAUD):
         # FPIOA ของ K210: ฟังก์ชัน UART1 ไปลงขาไหนก็ได้ (ห้าม IO4-8 ดูเหตุผลใน README)
         fm.register(tx, fm.fpioa.UART1_TX, force=True)
@@ -60,34 +65,37 @@ class Link:
         if x:
             self.buf += x
         out = []
+        # วนตัดบรรทัดที่ครบ ('\n') ออกจากบัฟเฟอร์ทีละบรรทัด · ส่วนที่ยังไม่ครบค้างไว้รอรอบหน้า
         while b'\n' in self.buf:
             line, self.buf = self.buf.split(b'\n', 1)
             line = line.strip()
-            if not line:
+            if not line:                       # บรรทัดว่าง → ข้าม
                 continue
-            if line.startswith(b'SENS '):
+            if line.startswith(b'SENS '):      # ข้อมูลบอร์ดเขียว → เข้าคิว self.sens
                 # แยกเข้าคิวเสมอ ไม่ส่งคืนใน out — ไม่งั้น SENS ที่มาระหว่าง send() รอ OK จะถูกกลืนหาย
                 self.sens.append(line[5:])
-                if len(self.sens) > SENS_MAX:
+                if len(self.sens) > SENS_MAX:      # คิวเต็ม → ทิ้งตัวเก่าสุด
                     self.sens.pop(0)
                     self.n_sens_drop += 1
                 continue
-            if line.startswith(b'TIME '):
+            if line.startswith(b'TIME '):      # เวลาจริงจาก bridge → จำไว้คู่กับ ticks ตอนนี้
                 try:
                     self.time_ms = int(line[5:])
                     self.time_tick = time.ticks_ms()
-                except ValueError:
+                except ValueError:             # ตัวเลขเสีย → ไม่เปลี่ยนเวลาเดิม
                     pass
-            out.append(line)
+            out.append(line)                   # คำตอบอื่น (OK / ERR / PONG / TIME) ส่งคืนให้ผู้รอ
         return out
 
     def wait(self, ms, want=None):
         # รอคำตอบไม่เกิน ms · ถ้าให้ want (ทูเพิลของคำขึ้นต้น) จะหยุดทันทีที่เจอ
         got = []
         t0 = time.ticks_ms()
+        # วนจนหมดเวลา: อ่านบรรทัดใหม่ทุก 10 ms
         while time.ticks_diff(time.ticks_ms(), t0) < ms:
             for ln in self._poll():
                 got.append(ln)
+                # เจอคำตอบที่รออยู่ → กลับทันที ไม่ต้องรอจนหมดเวลา
                 if want and any(ln.startswith(w) for w in want):
                     return got
             time.sleep_ms(10)
@@ -99,11 +107,13 @@ class Link:
         got, self.sens = self.sens, []
         return got
 
+    # ทดสอบสาย: ส่ง PING ต้องได้ PONG ภายใน 0.5 s
     def ping(self):
         self._poll()
         self.u.write('PING\n')
         return b'PONG' in self.wait(500, (b'PONG',))
 
+    # ขอเวลาจริงจาก bridge (TIME?) แล้วคืนเวลาปัจจุบัน (0 = bridge ยังไม่รู้เวลา)
     def sync_time(self):
         self.u.write('TIME?\n')
         self.wait(500, (b'TIME',))
@@ -124,6 +134,7 @@ class Link:
         self.u.write(msg + '\n')
         self.n_sent += 1
         self.last = self.wait(1000, (b'OK', b'ERR'))
+        # ไล่คำตอบที่ได้ หา OK หรือ ERR ตัวแรก
         for ln in self.last:
             if ln.startswith(b'OK'):
                 self.n_ok += 1
@@ -131,14 +142,14 @@ class Link:
             if ln.startswith(b'ERR'):
                 self.n_err += 1
                 return 'offline' if b'offline' in ln else 'rejected'
-        self.n_err += 1
+        self.n_err += 1                        # ไม่มีทั้ง OK และ ERR ภายใน 1 s
         return 'timeout'
 
     def send(self, values, ts=None):
         # ส่ง telemetry หนึ่งชุด (dict) · คืน True เมื่อ ESP32 ตอบ OK (ไม่ส่งซ้ำเอง — relay.py ทำ)
         if ts is None:
             ts = self.now_ms()
-        if ts:
+        if ts:                                 # รู้เวลา → ห่อเป็น {"ts":..,"values":..}
             msg = ujson.dumps({'ts': ts, 'values': values})
         else:
             msg = ujson.dumps(values)

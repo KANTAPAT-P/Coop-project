@@ -20,25 +20,28 @@ from fpioa_manager import fm
 from board import board_info
 
 
+# อ่านปุ่ม BOOT (IO16) ครั้งเดียวตอนบูต · True = กดอยู่ (ใช้เป็นทางหนีไม่ให้ relay เริ่ม)
 def boot_key_held():
     fm.register(board_info.BOOT_KEY, fm.fpioa.GPIOHS2, force=True)
     k = GPIO(GPIO.GPIOHS2, GPIO.IN, GPIO.PULL_UP)
     return k.value() == 0      # กด = ต่อลงกราวด์
 
 
+# กดปุ่มค้างอยู่ → ไม่เริ่ม relay ปล่อย REPL ว่างให้ใช้งาน
 if boot_key_held():
     print('M1W: BOOT key held -> relay NOT started, REPL is free')
 else:
     import relay
     n = 0
+    # วนรัน relay ตลอดไป: กลับมาที่นี่ได้เฉพาะตอน relay ล้ม (exception) หรือ Ctrl+C
     while True:
         try:
             print('M1W: relay start #%d' % n)
             relay.run()
-        except KeyboardInterrupt:
+        except KeyboardInterrupt:      # Ctrl+C จากโน้ตบุ๊ก → ออกจากวน ไปที่ REPL
             print('M1W: stopped by Ctrl+C')
             break
-        except Exception as e:
+        except Exception as e:         # error อื่น → พิมพ์สาเหตุ พัก 5 s แล้วเริ่มใหม่
             print('M1W: relay crashed:', repr(e), '-> restart in 5 s')
             time.sleep(5)
         n += 1
